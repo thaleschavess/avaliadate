@@ -31,13 +31,95 @@ const SECOES = [
 ];
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// Sessão guardada também em localStorage e enviada como Bearer, além do
+// cookie: se o navegador/PWA descartar o cookie, o login não cai. Erro
+// temporário (rede, timeout, servidor acordando, 5xx) nunca apaga o token;
+// só um 401 de verdade (sessão vencida/inválida) desloga.
+const TOKEN_KEY = 'avaliadate-token';
+let tokenSessao = null;
+try { tokenSessao = localStorage.getItem(TOKEN_KEY); } catch {}
+function guardarToken(token) {
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return;
+  tokenSessao = token;
+  try { localStorage.setItem(TOKEN_KEY, token); } catch {}
+}
+function limparToken() {
+  tokenSessao = null;
+  try { localStorage.removeItem(TOKEN_KEY); } catch {}
+}
+class ErroApi extends Error {
+  constructor(mensagem, status, temporario) {
+    super(mensagem);
+    this.status = status;
+    this.temporario = !!temporario;
+  }
+}
 async function api(path, opts = {}) {
-  const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const { timeoutMs = 30000, ...fetchOpts } = opts;
+  const headers = { 'Content-Type': 'application/json', ...(fetchOpts.headers || {}) };
+  if (tokenSessao) headers.Authorization = `Bearer ${tokenSessao}`;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  let r;
+  try {
+    r = await fetch(path, {
+      credentials: 'same-origin',
+      ...fetchOpts,
+      headers,
+      signal: controller ? controller.signal : undefined,
+    });
+  } catch (e) {
+    const timeout = e && e.name === 'AbortError';
+    throw new ErroApi(
+      timeout ? 'O servidor está demorando pra responder. Pode ser ele acordando — tenta de novo em instantes.'
+              : 'Sem conexão com o servidor agora. Confere tua internet e tenta de novo.',
+      0, true);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.erro || 'Algo deu errado.');
+  if (!r.ok) {
+    const temporario = r.status >= 500 || r.status === 408 || r.status === 429;
+    // 401 com o app já logado = sessão vencida de verdade: aí sim desloga.
+    // Na tela de entrada/início (eu == null) quem trata é a própria tela.
+    if (r.status === 401 && eu && path !== '/api/login' && path !== '/api/cadastro') {
+      limparToken();
+      eu = null;
+      telaEntrada('login', 'Tua sessão expirou. Entra de novo pra continuar.');
+    }
+    throw new ErroApi(data.erro || 'Algo deu errado. Tenta de novo.', r.status, temporario);
+  }
   return data;
 }
 const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body) });
+
+// Carregamento com a marca na hora, em vez de tela em branco enquanto a
+// hospedagem grátis acorda.
+function telaCarregando(titulo = 'Acordando o AvaliaDate…', texto = 'Pode demorar um pouquinho na primeira vez.') {
+  app.innerHTML = `
+    <div class="carregando" role="status" aria-live="polite">
+      <div class="spinner" aria-hidden="true">⭐</div>
+      <h1>${esc(titulo)}</h1>
+      <p class="sub">${esc(texto)}</p>
+      <div class="esqueleto" aria-hidden="true"><i></i><i></i><i></i></div>
+    </div>`;
+}
+function telaErroCarregamento(err, tentarDeNovo) {
+  if (err && err.status === 401) return; // sessão vencida: api() já mandou pro login
+  app.innerHTML = `
+    <div class="vazio">
+      <h2>Não consegui carregar agora</h2>
+      <p>${esc((err && err.message) || 'Algo deu errado.')} Tu continua logado(a) — é só tentar de novo.</p>
+      <button class="btn" id="tentar-de-novo">Tentar de novo</button>
+    </div>`;
+  document.getElementById('tentar-de-novo').onclick = tentarDeNovo;
+}
+function avisarErroAcao(err) {
+  if (err && err.status === 401) return;
+  alert(((err && err.message) || 'Algo deu errado.') + ' Tu continua logado(a); tenta de novo.');
+}
 
 function estrelas(nota) {
   if (nota == null) return '<span class="estrelas">☆☆☆☆☆</span> sem avaliações ainda';
@@ -143,27 +225,58 @@ function telaEntrada(modo = 'cadastro', erro = '') {
         <label>Foto (opcional)</label><input name="foto" type="file" accept="image/*">
         ${petCamposHtml(null)}
       ` : ''}
-      <label>E-mail</label><input name="email" type="email" required autocomplete="email">
-      <label>Senha</label><input name="senha" type="password" required minlength="6" autocomplete="${cadastro ? 'new-password' : 'current-password'}">
-      <button class="btn">${cadastro ? 'Criar meu perfil grátis' : 'Entrar'}</button>
+      <label>E-mail</label><input name="email" type="email" required autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="email">
+      <label>Senha</label>
+      <div class="senha-campo">
+        <input name="senha" id="senha" type="password" required minlength="6" autocomplete="${cadastro ? 'new-password' : 'current-password'}" autocapitalize="none" autocorrect="off" spellcheck="false">
+        <button type="button" class="mostrar-senha" id="mostrar-senha" aria-label="Mostrar senha">Mostrar</button>
+      </div>
+      <div id="form-erro"></div>
+      <button class="btn" id="form-btn">${cadastro ? 'Criar meu perfil grátis' : 'Entrar'}</button>
     </form>
     <p style="text-align:center">${cadastro ? 'Já tem perfil?' : 'Ainda não tem perfil?'}
       <button class="link" id="trocar">${cadastro ? 'Entrar' : 'Criar perfil'}</button></p>`;
   ligarPetCampos();
+  const campoSenha = document.getElementById('senha');
+  const btnSenha = document.getElementById('mostrar-senha');
+  if (campoSenha && btnSenha) {
+    btnSenha.onclick = () => {
+      const mostrar = campoSenha.type === 'password';
+      campoSenha.type = mostrar ? 'text' : 'password';
+      btnSenha.textContent = mostrar ? 'Ocultar' : 'Mostrar';
+      btnSenha.setAttribute('aria-label', mostrar ? 'Ocultar senha' : 'Mostrar senha');
+      campoSenha.focus();
+    };
+  }
   document.getElementById('trocar').onclick = () => telaEntrada(cadastro ? 'login' : 'cadastro');
   document.getElementById('form').onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
+    const btn = document.getElementById('form-btn');
+    const caixaErro = document.getElementById('form-erro');
+    btn.disabled = true;
+    btn.textContent = cadastro ? 'Criando teu perfil…' : 'Entrando…';
+    caixaErro.innerHTML = '';
     try {
+      let dados;
       if (cadastro) {
         const foto = f.get('foto');
         const fotoDataUrl = foto && foto.size ? await fotoReduzida(foto) : null;
-        await post('/api/cadastro', { nome: f.get('nome'), idade: f.get('idade'), cidade: f.get('cidade'), bio: f.get('bio'), email: f.get('email'), senha: f.get('senha'), fotoDataUrl, pet: lerPet(f) });
+        dados = await post('/api/cadastro', { nome: f.get('nome'), idade: f.get('idade'), cidade: f.get('cidade'), bio: f.get('bio'), email: f.get('email'), senha: f.get('senha'), fotoDataUrl, pet: lerPet(f) });
       } else {
-        await post('/api/login', { email: f.get('email'), senha: f.get('senha') });
+        dados = await post('/api/login', { email: f.get('email'), senha: f.get('senha') });
       }
+      guardarToken(dados && dados.token);
       iniciar();
-    } catch (err) { telaEntrada(modo, err.message); }
+    } catch (err) {
+      // Sem redesenhar a tela: o que a pessoa digitou continua aí.
+      const dica = err.temporario && cadastro
+        ? ' Se o cadastro tiver sido criado mesmo assim, toca em Entrar com o mesmo e-mail e senha.'
+        : '';
+      caixaErro.innerHTML = `<div class="erro">${esc(err.message + dica)}</div>`;
+      btn.disabled = false;
+      btn.textContent = cadastro ? 'Criar meu perfil grátis' : 'Entrar';
+    }
   };
 }
 function fotoReduzida(file) {
@@ -184,8 +297,10 @@ function fotoReduzida(file) {
 // ---------- Descobrir ----------
 async function telaDescobrir() {
   marcarTab('descobrir');
-  app.innerHTML = '<p class="vazio">Carregando perfis...</p>';
-  const { perfis } = await api('/api/descobrir');
+  telaCarregando('Carregando perfis…', 'Só um instante.');
+  let perfis;
+  try { ({ perfis } = await api('/api/descobrir')); }
+  catch (err) { telaErroCarregamento(err, telaDescobrir); return; }
   if (!perfis.length) {
     app.innerHTML = '<div class="vazio"><h2>Ninguém novo por aqui</h2><p>Chama mais gente pro AvaliaDate. Quando alguém se cadastrar, aparece aqui.</p></div>';
     return;
@@ -201,24 +316,34 @@ async function telaDescobrir() {
       <button class="mini" id="bloquear">Bloquear</button>
     </div>`);
   const swipe = async gostou => {
-    const r = await post('/api/curtir', { paraId: p.id, gostou });
-    if (r.match) alert(`Deu match com ${p.nome}! Vai em Matches pra registrar o date e avaliar depois.`);
-    telaDescobrir();
+    try {
+      const r = await post('/api/curtir', { paraId: p.id, gostou });
+      if (r.match) alert(`Deu match com ${p.nome}! Vai em Matches pra registrar o date e avaliar depois.`);
+      telaDescobrir();
+    } catch (err) { avisarErroAcao(err); }
   };
   document.getElementById('curtir').onclick = () => swipe(true);
   document.getElementById('passar').onclick = () => swipe(false);
-  document.getElementById('bloquear').onclick = async () => { await post('/api/bloquear', { paraId: p.id }); telaDescobrir(); };
+  document.getElementById('bloquear').onclick = async () => {
+    try { await post('/api/bloquear', { paraId: p.id }); telaDescobrir(); }
+    catch (err) { avisarErroAcao(err); }
+  };
   document.getElementById('denunciar').onclick = async () => {
     const motivo = prompt('Qual o motivo da denúncia?');
-    if (motivo !== null) { await post('/api/denunciar', { paraId: p.id, motivo }); alert('Denúncia registrada. Obrigado.'); }
+    if (motivo !== null) {
+      try { await post('/api/denunciar', { paraId: p.id, motivo }); alert('Denúncia registrada. Obrigado.'); }
+      catch (err) { avisarErroAcao(err); }
+    }
   };
 }
 
 // ---------- Matches e avaliação ----------
 async function telaMatches() {
   marcarTab('matches');
-  app.innerHTML = '<p class="vazio">Carregando matches...</p>';
-  const { matches } = await api('/api/matches');
+  telaCarregando('Carregando matches…', 'Só um instante.');
+  let matches;
+  try { ({ matches } = await api('/api/matches')); }
+  catch (err) { telaErroCarregamento(err, telaMatches); return; }
   if (!matches.length) {
     app.innerHTML = '<div class="vazio"><h2>Sem matches ainda</h2><p>Curte alguém em Descobrir. Se a pessoa também te curtir, dá match e vocês podem registrar o date pra se avaliar.</p></div>';
     return;
@@ -238,12 +363,12 @@ async function telaMatches() {
       <div style="text-align:center"><button class="mini" data-bloquear="${m.perfil.id}">Bloquear</button></div>
     </div>`).join('');
   app.querySelectorAll('[data-date]').forEach(b => b.onclick = async () => {
-    await post('/api/dates', { paraId: b.dataset.date });
-    telaMatches();
+    try { await post('/api/dates', { paraId: b.dataset.date }); telaMatches(); }
+    catch (err) { avisarErroAcao(err); }
   });
   app.querySelectorAll('[data-bloquear]').forEach(b => b.onclick = async () => {
-    await post('/api/bloquear', { paraId: b.dataset.bloquear });
-    telaMatches();
+    try { await post('/api/bloquear', { paraId: b.dataset.bloquear }); telaMatches(); }
+    catch (err) { avisarErroAcao(err); }
   });
   app.querySelectorAll('[data-avaliar]').forEach(b => b.onclick = () => telaAvaliar(b.dataset.avaliar, b.dataset.nome, b.dataset.temPet === '1'));
 }
@@ -278,7 +403,7 @@ function telaAvaliar(dateId, nome, temPet) {
         </details>`;
       }).join('')}
       <div id="erro"></div>
-      <button class="btn">Enviar avaliação</button>
+      <button class="btn" id="enviar-avaliacao">Enviar avaliação</button>
       <button type="button" class="btn-claro" id="voltar">Voltar</button>
     </form>`;
   app.querySelectorAll('.stars').forEach(grupo => {
@@ -303,6 +428,9 @@ function telaAvaliar(dateId, nome, temPet) {
   document.getElementById('form').onsubmit = async e => {
     e.preventDefault();
     if (!notas.notaGeral) { document.getElementById('erro').innerHTML = '<div class="erro">Dá a nota geral em estrelas.</div>'; return; }
+    const btn = document.getElementById('enviar-avaliacao');
+    btn.disabled = true;
+    btn.textContent = 'Enviando…';
     try {
       const corpo = { dateId, notaGeral: notas.notaGeral, comportamentos: comps };
       for (const [k, v] of Object.entries(notas)) if (k !== 'notaGeral' && v) corpo[k] = v;
@@ -310,14 +438,23 @@ function telaAvaliar(dateId, nome, temPet) {
       await post('/api/avaliar', corpo);
       alert('Avaliação enviada! A média já aparece no perfil da pessoa.');
       telaMatches();
-    } catch (err) { document.getElementById('erro').innerHTML = `<div class="erro">${esc(err.message)}</div>`; }
+    } catch (err) {
+      if (err.status !== 401) {
+        document.getElementById('erro').innerHTML = `<div class="erro">${esc(err.message)} Tu continua logado(a) e a avaliação continua preenchida aqui — tenta enviar de novo.</div>`;
+        btn.disabled = false;
+        btn.textContent = 'Enviar avaliação';
+      }
+    }
   };
 }
 
 // ---------- Meu perfil ----------
 async function telaPerfil() {
   marcarTab('perfil');
-  const { perfil } = await api('/api/eu');
+  telaCarregando('Carregando teu perfil…', 'Só um instante.');
+  let perfil;
+  try { ({ perfil } = await api('/api/eu')); }
+  catch (err) { telaErroCarregamento(err, telaPerfil); return; }
   eu = perfil;
   app.innerHTML = '<h1>Meu perfil</h1>' + perfilCard(perfil) + `
     <div class="card">
@@ -331,7 +468,8 @@ async function telaPerfil() {
       <label>Sobre ti</label><textarea name="bio" rows="3" maxlength="500">${esc(perfil.bio || '')}</textarea>
       <label>Trocar foto</label><input name="foto" type="file" accept="image/*">
       ${petCamposHtml(perfil.pet)}
-      <button class="btn">Salvar</button>
+      <div id="editar-erro"></div>
+      <button class="btn" id="salvar-perfil">Salvar</button>
     </form>
     <button class="btn-claro" id="sair">Sair</button>`;
   ligarPetCampos();
@@ -339,13 +477,32 @@ async function telaPerfil() {
     e.preventDefault();
     const f = new FormData(e.target);
     const foto = f.get('foto');
-    await api('/api/eu', { method: 'PUT', body: JSON.stringify({
-      nome: f.get('nome'), cidade: f.get('cidade'), bio: f.get('bio'), pet: lerPet(f),
-      fotoDataUrl: foto && foto.size ? await fotoReduzida(foto) : undefined,
-    })});
-    telaPerfil();
+    const btn = document.getElementById('salvar-perfil');
+    btn.disabled = true;
+    btn.textContent = 'Salvando…';
+    try {
+      await api('/api/eu', { method: 'PUT', body: JSON.stringify({
+        nome: f.get('nome'), cidade: f.get('cidade'), bio: f.get('bio'), pet: lerPet(f),
+        fotoDataUrl: foto && foto.size ? await fotoReduzida(foto) : undefined,
+      })});
+      telaPerfil();
+    } catch (err) {
+      if (err.status !== 401) {
+        document.getElementById('editar-erro').innerHTML = `<div class="erro">${esc(err.message)} Tu continua logado(a); tenta salvar de novo.</div>`;
+        btn.disabled = false;
+        btn.textContent = 'Salvar';
+      }
+    }
   };
-  document.getElementById('sair').onclick = async () => { await post('/api/logout', {}); eu = null; telaEntrada('login'); };
+  document.getElementById('sair').onclick = async () => {
+    let confirmado = true;
+    try { await post('/api/logout', {}); } catch { confirmado = false; }
+    // Limpa o token local de qualquer jeito; no caminho normal o servidor
+    // já invalidou a sessão acima.
+    limparToken();
+    eu = null;
+    telaEntrada('login', confirmado ? '' : 'Tu saiu neste aparelho, mas não consegui confirmar com o servidor. Se entrar de novo, uma sessão nova é criada.');
+  };
 }
 
 // ---------- Início ----------
@@ -357,11 +514,49 @@ tabs.querySelectorAll('button').forEach(b => b.onclick = () => {
   ({ descobrir: telaDescobrir, matches: telaMatches, perfil: telaPerfil })[b.dataset.tab]();
 });
 async function iniciar() {
-  try {
-    const { perfil } = await api('/api/eu');
-    eu = perfil;
-    telaDescobrir();
-  } catch { telaEntrada('cadastro'); }
+  // A hospedagem grátis dorme sem visita e a primeira chamada pode demorar
+  // mais de um minuto. Erro temporário aqui NÃO é logout: mostra a tela de
+  // acordando e tenta de novo com espera crescente. Só um 401 de verdade
+  // (servidor respondeu que não há sessão) manda pra tela de entrada.
+  const esperas = [1500, 3000, 6000, 10000];
+  telaCarregando();
+  for (let tentativa = 0; ; tentativa++) {
+    try {
+      const dados = await api('/api/eu', { timeoutMs: 25000 });
+      guardarToken(dados && dados.token);
+      eu = dados.perfil;
+      telaDescobrir();
+      return;
+    } catch (err) {
+      if (err.status === 401) {
+        limparToken();
+        eu = null;
+        telaEntrada('cadastro');
+        return;
+      }
+      if (!err.temporario) {
+        telaEntrada('cadastro', err.message);
+        return;
+      }
+      if (tentativa < esperas.length) {
+        telaCarregando('Acordando o AvaliaDate…',
+          `O servidor estava dormindo. Tentando de novo (${tentativa + 2} de ${esperas.length + 1})…`);
+        await sleep(esperas[tentativa]);
+        continue;
+      }
+      tabs.hidden = true;
+      app.innerHTML = `
+        <div class="vazio">
+          <h2>O AvaliaDate não acordou ainda</h2>
+          <p>${esc(err.message)} Teu login continua guardado neste aparelho — não precisa entrar de novo.</p>
+          <button class="btn" id="tentar-iniciar">Tentar de novo</button>
+          <button class="btn-claro" id="ir-login">Ir pra tela de entrada</button>
+        </div>`;
+      document.getElementById('tentar-iniciar').onclick = iniciar;
+      document.getElementById('ir-login').onclick = () => telaEntrada('login');
+      return;
+    }
+  }
 }
 iniciar();
 
@@ -381,7 +576,7 @@ if ('serviceWorker' in navigator) {
   };
   const mostrar = (texto, comBotao) => {
     caixa.innerHTML = `<div class="instalar-caixa">
-      <img src="/icon-192.png" alt="">
+      <img src="/icon-192.png?v=2" alt="">
       <p>${texto}</p>
       ${comBotao ? '<button class="btn-instalar" id="btn-instalar">Instalar app</button>' : ''}
       <button class="fechar" id="fechar-instalar" aria-label="Fechar aviso">✕</button>

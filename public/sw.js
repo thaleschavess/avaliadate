@@ -5,15 +5,17 @@
 // mesmo sem subir, os arquivos são atualizados em segundo plano a cada visita.
 'use strict';
 
-const CACHE = 'avaliadate-v1';
+const CACHE = 'avaliadate-v2';
+// Arquivos com ?v=<versão> têm cache forte/imutável no servidor; ao mudar
+// css/js/ícones, suba a versão aqui, no index.html e no manifest juntos.
 const ESTATICOS = [
   '/',
   '/index.html',
-  '/style.css',
-  '/app.js',
+  '/style.css?v=2',
+  '/app.js?v=2',
   '/manifest.webmanifest',
-  '/icon-192.png',
-  '/icon-512.png',
+  '/icon-192.png?v=2',
+  '/icon-512.png?v=2',
 ];
 
 self.addEventListener('install', event => {
@@ -56,13 +58,14 @@ self.addEventListener('fetch', event => {
 
   // Estáticos da interface: responde do cache na hora e atualiza em
   // segundo plano, para ninguém ficar preso numa versão velha.
-  if (ESTATICOS.includes(url.pathname)) {
+  const chave = url.pathname + url.search;
+  if (ESTATICOS.includes(chave)) {
     event.respondWith(
       caches.open(CACHE).then(async cache => {
-        const guardado = await cache.match(url.pathname);
+        const guardado = await cache.match(chave);
         const daRede = fetch(event.request)
           .then(resposta => {
-            if (resposta.ok) cache.put(url.pathname, resposta.clone());
+            if (resposta.ok) cache.put(chave, resposta.clone());
             return resposta;
           })
           .catch(() => guardado);

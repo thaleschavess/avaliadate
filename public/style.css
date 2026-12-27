@@ -73,3 +73,16 @@ select{width:100%;font:inherit;padding:13px 14px;border:2px solid var(--line);bo
 .instalar-caixa p{flex:1}
 .instalar-caixa .btn-instalar{background:var(--vermelho);color:#fff;padding:10px 16px;font-size:14px;flex:none}
 .instalar-caixa .fechar{background:none;color:#bbb;padding:6px;font-size:16px;flex:none}
+.carregando{text-align:center;padding:56px 16px}
+.carregando .spinner{font-size:52px;line-height:1;animation:girar 1.4s ease-in-out infinite}
+@keyframes girar{0%{transform:rotate(-14deg) scale(1)}50%{transform:rotate(14deg) scale(1.14)}100%{transform:rotate(-14deg) scale(1)}}
+.carregando h1{margin-top:16px}
+.esqueleto{max-width:420px;margin:26px auto 0;display:grid;gap:12px}
+.esqueleto i{display:block;height:22px;border-radius:999px;background:linear-gradient(90deg,#f6e3ea,#fff,#f6e3ea);background-size:200% 100%;animation:brilho 1.3s linear infinite}
+.esqueleto i:nth-child(2){width:78%;margin:0 auto}
+.esqueleto i:nth-child(3){width:56%;margin:0 auto}
+@keyframes brilho{to{background-position:-200% 0}}
+button:disabled{opacity:.6;cursor:wait}
+.senha-campo{position:relative}
+.senha-campo input{padding-right:96px}
+.senha-campo .mostrar-senha{position:absolute;right:6px;top:50%;transform:translateY(-50%);background:#fff3e8;color:var(--vermelho);padding:8px 14px;font-size:14px}
