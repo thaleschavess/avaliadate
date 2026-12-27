@@ -11,14 +11,17 @@ App de relacionamento onde as pessoas se avaliam com estrelas depois do date, ig
   normalidade, chato — mais estrela = mais chato —, falou só de si, falou mal do ex),
   comportamento e respeito (pontualidade, gentileza, segurança e conforto, educação à mesa,
   abriu a porta, respeitou limites, ficou no celular, gentil com quem atendeu, insistiu,
-  ciúme), o date em si (lugar, criatividade, duração, vontade de repetir, recomendaria,
+  ciúme), o date em si (possibilidade de futuro, lugar, criatividade, duração, vontade
+  de repetir, recomendaria,
   chegou no horário, pagou ou dividiu, daria outro date), antes e depois (comunicação,
   confirmou, respondeu, mandou mensagem, cancelou em cima da hora) e sinais de alerta
   (bebeu demais, atrasou muito, foi grosso(a), mentiu, pressa pra ir embora, sumiu depois).
   Estrelas para qualidades, sim/não para comportamentos e fatos.
-- Perfil com quantos dates a pessoa já deu no app, nota média, barra de beleza com a média
-  e, por seção, média de cada categoria respondida e histórico de comportamentos
-  ("Abriu a porta — 4 de 5 dates"); sinais de alerta só aparecem quando aconteceram.
+- Perfil com os destaques logo no topo — bom papo, barra de beleza, possibilidade de
+  futuro e quantos dates a pessoa já deu no app — além da nota média e, por seção
+  recolhível, média de cada categoria respondida e histórico de comportamentos
+  (ex.: "Ficou no celular — 1 de 5 dates"; "abriu a porta" é só mais um item da seção
+  de comportamento, sem destaque); sinais de alerta só aparecem quando aconteceram.
 - Pet no perfil: quem tem pet pode mostrar tipo (cachorro, gato ou outro), nome e uma
   frase curta sobre ele, no cartão do Descobrir e no perfil (editável depois; quem não
   tem marca que não tem). Na avaliação tem a seção Pet: gosta de animais e como trata

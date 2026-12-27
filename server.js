@@ -81,8 +81,9 @@ const CATEGORIAS = [
   'bomPapo', 'carisma', 'humor', 'sabeEscutar', 'inteligencia', 'quimica', 'conversaFluiu', 'normalidade', 'chato',
   // Comportamento e respeito
   'pontualidade', 'gentileza', 'segurancaConforto', 'educacaoMesa',
-  // O date em si
-  'escolhaLugar', 'criatividade', 'duracao', 'vontadeRepetir', 'recomendaria',
+  // O date em si ('possibilidadeFuturo' é um dos destaques do perfil, junto
+  // com bom papo, beleza e quantos dates a pessoa já deu)
+  'possibilidadeFuturo', 'escolhaLugar', 'criatividade', 'duracao', 'vontadeRepetir', 'recomendaria',
   // Antes e depois
   'comunicacaoAntes', 'respondeuDepois',
   // Pet
