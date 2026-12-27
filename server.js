@@ -184,6 +184,20 @@ async function api(req, res, url) {
   const me = sessionUser(req);
   const needAuth = () => { if (!me) { send(res, 401, { erro: 'Faça login para continuar.' }); return true; } return false; };
 
+  if (url.pathname === '/api/stats' && req.method === 'GET') {
+    // Público, só contagens agregadas — nenhum dado pessoal.
+    let matches = 0;
+    for (let i = 0; i < db.users.length; i++)
+      for (let j = i + 1; j < db.users.length; j++)
+        if (isMatch(db.users[i].id, db.users[j].id) && !blockedBetween(db.users[i].id, db.users[j].id)) matches++;
+    return send(res, 200, {
+      usuarios: db.users.length,
+      matches,
+      dates: db.dates.length,
+      avaliacoes: db.ratings.length,
+    });
+  }
+
   if (url.pathname === '/api/cadastro' && req.method === 'POST') {
     if (rateLimited(req)) return send(res, 429, { erro: 'Muitas tentativas. Espera um pouco.' });
     const b = await readBody(req);
