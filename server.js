@@ -10,6 +10,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 
 const PORT = process.env.PORT || 3000;
 const ROOT = __dirname;
@@ -226,14 +227,32 @@ function createSession(userId) {
   save();
   return token;
 }
-function sessionUser(req) {
+// A sessão pode vir pelo cookie HttpOnly (como sempre) ou pelo cabeçalho
+// Authorization: Bearer <token>, que o front guarda em localStorage. Isso
+// evita cair do login quando o navegador/PWA descarta o cookie. No banco
+// continua guardado só o hash do token; o token em si nunca vai para log.
+function requestTokens(req) {
+  const tokens = [];
+  const auth = String(req.headers.authorization || '').match(/^Bearer\s+([a-f0-9]{64})$/i);
+  if (auth) tokens.push(auth[1].toLowerCase());
   const cookie = req.headers.cookie || '';
-  const m = cookie.match(/(?:^|;\s*)sessao=([a-f0-9]+)/);
-  if (!m) return null;
-  const tokenHash = crypto.createHash('sha256').update(m[1]).digest('hex');
-  const s = db.sessions.find(x => x.tokenHash === tokenHash && x.expiresAt > Date.now());
-  if (!s) return null;
-  return db.users.find(u => u.id === s.userId) || null;
+  const m = cookie.match(/(?:^|;\s*)sessao=([a-f0-9]{64})/);
+  if (m && !tokens.includes(m[1])) tokens.push(m[1]);
+  return tokens;
+}
+function sessionAuth(req) {
+  for (const token of requestTokens(req)) {
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const s = db.sessions.find(x => x.tokenHash === tokenHash && x.expiresAt > Date.now());
+    if (!s) continue;
+    const user = db.users.find(u => u.id === s.userId);
+    if (user) return { user, token };
+  }
+  return null;
+}
+function sessionUser(req) {
+  const auth = sessionAuth(req);
+  return auth ? auth.user : null;
 }
 
 // ---------- Estatísticas / perfil público ----------
@@ -322,9 +341,25 @@ function blockedBetween(a, b) {
 }
 
 // ---------- HTTP ----------
+function aceitaGzip(req) {
+  return /\bgzip\b/i.test(String((req && req.headers['accept-encoding']) || ''));
+}
 function send(res, code, obj, headers = {}) {
-  const body = JSON.stringify(obj);
-  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff', ...headers });
+  let body = Buffer.from(JSON.stringify(obj));
+  const finalHeaders = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'X-Content-Type-Options': 'nosniff',
+    // API nunca em cache: dado de usuário e sessão sempre frescos da rede.
+    'Cache-Control': 'no-store',
+    ...headers,
+  };
+  if (body.length >= 512 && aceitaGzip(res.req)) {
+    body = zlib.gzipSync(body);
+    finalHeaders['Content-Encoding'] = 'gzip';
+    finalHeaders.Vary = 'Accept-Encoding';
+  }
+  finalHeaders['Content-Length'] = body.length;
+  res.writeHead(code, finalHeaders);
   res.end(body);
 }
 function readBody(req) {
@@ -348,7 +383,8 @@ const emailOk = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 const clean = (s, max) => String(s || '').trim().slice(0, max);
 
 async function api(req, res, url) {
-  const me = sessionUser(req);
+  const auth = sessionAuth(req);
+  const me = auth ? auth.user : null;
   const needAuth = () => { if (!me) { send(res, 401, { erro: 'Faça login para continuar.' }); return true; } return false; };
 
   if (url.pathname === '/api/stats' && req.method === 'GET') {
@@ -383,26 +419,41 @@ async function api(req, res, url) {
     const user = { id: id(), nome, email, senhaHash: hashPassword(senha), idade, cidade, bio, foto, pet: pet || { tem: false }, plano: 'free', criadoEm: now() };
     db.users.push(user); save();
     const token = createSession(user.id);
-    return send(res, 201, { perfil: publicProfile(user) }, { 'Set-Cookie': cookie(token) });
+    // Token também no corpo: o front guarda em localStorage e manda como
+    // Bearer, para o login sobreviver mesmo se o cookie sumir.
+    return send(res, 201, { perfil: publicProfile(user), token }, { 'Set-Cookie': cookie(token) });
   }
 
   if (url.pathname === '/api/login' && req.method === 'POST') {
     if (rateLimited(req)) return send(res, 429, { erro: 'Muitas tentativas. Espera um pouco.' });
     const b = await readBody(req);
     const user = db.users.find(u => u.email === clean(b.email, 120).toLowerCase());
-    if (!user || !checkPassword(String(b.senha || ''), user.senhaHash)) return send(res, 401, { erro: 'E-mail ou senha incorretos.' });
+    // Mensagens distintas para a pessoa não recriar a conta à toa: e-mail
+    // sem cadastro é uma coisa, senha errada de conta existente é outra.
+    if (!user) return send(res, 401, { erro: 'Esse e-mail ainda não tem cadastro. Cria teu perfil grátis.' });
+    if (!checkPassword(String(b.senha || ''), user.senhaHash)) return send(res, 401, { erro: 'Senha incorreta para esse e-mail.' });
     const token = createSession(user.id);
-    return send(res, 200, { perfil: publicProfile(user) }, { 'Set-Cookie': cookie(token) });
+    return send(res, 200, { perfil: publicProfile(user), token }, { 'Set-Cookie': cookie(token) });
   }
 
   if (url.pathname === '/api/logout' && req.method === 'POST') {
-    if (me) { db.sessions = db.sessions.filter(s => s.userId !== me.id); save(); }
+    // Invalida só a sessão apresentada (cookie e/ou Bearer), sem derrubar
+    // o login da mesma pessoa em outro aparelho.
+    const hashes = new Set(requestTokens(req).map(t => crypto.createHash('sha256').update(t).digest('hex')));
+    if (hashes.size) {
+      const antes = db.sessions.length;
+      db.sessions = db.sessions.filter(s => !hashes.has(s.tokenHash));
+      if (db.sessions.length !== antes) save();
+    }
     return send(res, 200, { ok: true }, { 'Set-Cookie': 'sessao=; Path=/; HttpOnly; Max-Age=0; SameSite=Lax' });
   }
 
   if (url.pathname === '/api/eu' && req.method === 'GET') {
     if (needAuth()) return;
-    return send(res, 200, { perfil: { ...publicProfile(me), email: me.email, plano: me.plano || 'free', pet: me.pet || { tem: false } }, planos: PLANS });
+    // Devolve o token válido apresentado para o front guardar em
+    // localStorage: quem entrou só pelo cookie migra sem precisar relogar,
+    // e um token local vencido é trocado pelo do cookie quando ele vale.
+    return send(res, 200, { perfil: { ...publicProfile(me), email: me.email, plano: me.plano || 'free', pet: me.pet || { tem: false } }, planos: PLANS, token: auth.token });
   }
 
   if (url.pathname === '/api/eu' && req.method === 'PUT') {
@@ -547,14 +598,46 @@ function savePhoto(dataUrl) {
 
 // ---------- Arquivos estáticos ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json; charset=utf-8' };
-function serveStatic(res, file) {
-  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); return res.end('Não encontrado'); }
-  const headers = { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff' };
-  // Service worker e página inicial sempre frescos, para atualização do app
-  // (PWA) chegar sem prender ninguém em versão velha.
+const TEXTO_COMPRIMIVEL = new Set(['.html', '.css', '.js', '.svg', '.webmanifest']);
+function serveStatic(req, res, file, opcoes = {}) {
+  let stat;
+  try { stat = fs.statSync(file); } catch { stat = null; }
+  if (!stat || !stat.isFile()) { res.writeHead(404); return res.end('Não encontrado'); }
+  const ext = path.extname(file);
   const nome = path.basename(file);
-  if (nome === 'sw.js' || nome === 'index.html' || nome === 'manifest.webmanifest') headers['Cache-Control'] = 'no-cache';
+  const headers = { 'Content-Type': MIME[ext] || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff' };
+  // Service worker, página inicial e manifest sempre revalidam, para
+  // atualização do app (PWA) chegar sem prender ninguém em versão velha.
+  // Arquivo pedido com ?v=<versão> (index/manifest/sw apontam assim) pode
+  // ficar em cache forte e imutável: quando muda, a versão no link muda.
+  if (nome === 'sw.js' || nome === 'index.html' || nome === 'manifest.webmanifest') {
+    headers['Cache-Control'] = 'no-cache';
+  } else if (opcoes.versionado) {
+    headers['Cache-Control'] = 'public, max-age=31536000, immutable';
+  } else if (opcoes.upload) {
+    headers['Cache-Control'] = 'public, max-age=86400';
+  } else {
+    headers['Cache-Control'] = 'public, max-age=3600';
+  }
+  const comprimir = TEXTO_COMPRIMIVEL.has(ext) && stat.size >= 512 && aceitaGzip(req);
+  const etag = `"${stat.size}-${Math.floor(stat.mtimeMs)}${comprimir ? '-gzip' : ''}"`;
+  headers.ETag = etag;
+  headers['Last-Modified'] = stat.mtime.toUTCString();
+  if (TEXTO_COMPRIMIVEL.has(ext)) headers.Vary = 'Accept-Encoding';
+  if (String(req.headers['if-none-match'] || '').split(',').map(s => s.trim()).includes(etag)) {
+    res.writeHead(304, headers);
+    return res.end();
+  }
+  if (comprimir) {
+    const body = zlib.gzipSync(fs.readFileSync(file));
+    headers['Content-Encoding'] = 'gzip';
+    headers['Content-Length'] = body.length;
+    res.writeHead(200, headers);
+    return res.end(req.method === 'HEAD' ? undefined : body);
+  }
+  headers['Content-Length'] = stat.size;
   res.writeHead(200, headers);
+  if (req.method === 'HEAD') return res.end();
   fs.createReadStream(file).pipe(res);
 }
 
@@ -564,12 +647,12 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     if (url.pathname.startsWith('/uploads/')) {
       const name = path.basename(url.pathname);
-      return serveStatic(res, path.join(UPLOADS, name));
+      return serveStatic(req, res, path.join(UPLOADS, name), { upload: true });
     }
     const rel = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
     const file = path.join(PUBLIC, rel);
     if (!file.startsWith(PUBLIC)) { res.writeHead(403); return res.end(); }
-    return serveStatic(res, fs.existsSync(file) ? file : path.join(PUBLIC, 'index.html'));
+    return serveStatic(req, res, fs.existsSync(file) ? file : path.join(PUBLIC, 'index.html'), { versionado: url.searchParams.has('v') });
   } catch (e) {
     console.error(e);
     if (!res.headersSent) send(res, 500, { erro: 'Algo deu errado. Tenta de novo.' });

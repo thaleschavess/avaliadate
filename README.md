@@ -36,6 +36,12 @@ App de relacionamento onde as pessoas se avaliam com estrelas depois do date, ig
   quem já abriu pelo app instalado.
 - Por hora é tudo grátis. A estrutura de planos já existe no código (`PLANS` em `server.js`
   e o campo `plano` de cada usuário), pronta para a versão paga depois.
+- Login que não cai à toa: além do cookie, o token de sessão fica guardado no aparelho
+  (localStorage) e vai como `Authorization: Bearer`. Se a hospedagem grátis estiver
+  dormindo, a tela mostra "Acordando o AvaliaDate…" e tenta de novo sozinha, sem jogar
+  a pessoa pra tela de login; erro temporário de rede/servidor também não desloga.
+  Só sessão vencida de verdade (401) pede login de novo. Sair invalida a sessão no
+  servidor e limpa o token do aparelho.
 
 ## Tecnologia
 
@@ -77,6 +83,11 @@ O AvaliaDate vira um ícone na tela do celular e abre em tela cheia, igual a um 
 da loja. Para instalar, o site precisa estar em HTTPS (a hospedagem atual já está).
 O service worker guarda só os arquivos da interface (página, visual, ícones) para
 abrir rápido; respostas da API e dados de usuário nunca são guardados em cache.
+Os arquivos da interface vão com versão no link (`?v=2`) e cache forte/imutável no
+servidor, e as respostas de texto (página, visual, código e JSON da API) vão
+comprimidas em gzip quando o navegador aceita. Ao mudar css/js/ícones, sobe a
+versão no `index.html`, no `manifest.webmanifest` e no `sw.js` (cache `avaliadate-v2`)
+ao mesmo tempo.
 
 ## Como publicar com domínio próprio
 
@@ -161,7 +172,9 @@ avaliadate/
 ## Segurança (o que já tem)
 
 - Senha guardada com hash `scrypt` + salt (nunca em texto puro).
-- Sessão por cookie `HttpOnly`, com token guardado só como hash no banco.
+- Sessão por cookie `HttpOnly` e/ou token Bearer guardado no aparelho (localStorage),
+  com o token guardado só como hash no banco e nunca aparecendo em log nem em
+  `/api/stats` (que só devolve contagens). Logout invalida a sessão apresentada.
 - Limite de tentativas de login/cadastro por IP.
 - Só maiores de 18 anos no cadastro.
 - Avaliação só entre match com date registrado, uma por date, ninguém avalia a si mesmo.
