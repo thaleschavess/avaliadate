@@ -16,7 +16,7 @@ const SECOES = [
     estrelas: [['pontualidade','Pontualidade'],['gentileza','Gentileza'],['segurancaConforto','Me fez sentir seguro(a) e confortável'],['educacaoMesa','Educação à mesa']],
     simnao: [['abriuPorta','Abriu a porta'],['respeitouLimites','Respeitou meus limites'],['ficouNoCelular','Ficou no celular'],['gentilComAtendimento','Gentil com quem atendeu'],['insistiu','Insistiu ou forçou algo'],['ciume','Teve ciúme no date']] },
   { titulo: 'O date em si',
-    estrelas: [['escolhaLugar','Escolha do lugar'],['criatividade','Criatividade do programa'],['duracao','Duração do date'],['vontadeRepetir','Vontade de repetir'],['recomendaria','Recomendaria pra um amigo(a)']],
+    estrelas: [['possibilidadeFuturo','Possibilidade de futuro'],['escolhaLugar','Escolha do lugar'],['criatividade','Criatividade do programa'],['duracao','Duração do date'],['vontadeRepetir','Vontade de repetir'],['recomendaria','Recomendaria pra um amigo(a)']],
     simnao: [['chegouNoHorario','Chegou no horário'],['pagouOuDividiu','Pagou ou dividiu a conta'],['dariaOutroDate','Daria outro date']] },
   { titulo: 'Antes e depois',
     estrelas: [['comunicacaoAntes','Comunicação antes do date'],['respondeuDepois','Respondeu depois']],
@@ -63,10 +63,19 @@ function statsHtml(p) {
       ${cats ? `<div class="cats">${cats}</div>` : ''}
       ${comps ? `<div class="comp">${comps}</div>` : ''}</details>`;
   }).join('');
+  // Destaques do perfil, logo no topo: bom papo, beleza, possibilidade de
+  // futuro e quantos dates a pessoa já deu. O resto fica nas seções abaixo.
+  const mediaEstrela = v => v == null ? '—' : v.toFixed(1).replace('.', ',') + ' ★';
+  const semMedia = v => v == null ? '<small>sem média ainda</small>' : '';
   return `
-    <div class="nota">${estrelas(s.notaMedia)} <span style="color:var(--muted);font-weight:600">· ${s.datesCount} ${s.datesCount === 1 ? 'date' : 'dates'} no app</span></div>
-    <div class="rotulo"><span>Beleza</span><span>${s.belezaMedia == null ? 'sem média ainda' : s.belezaMedia + '%'}</span></div>
-    <div class="barra"><i style="width:${s.belezaMedia || 0}%"></i></div>
+    <div class="nota">${estrelas(s.notaMedia)} <span style="color:var(--muted);font-weight:600">nota média</span></div>
+    <div class="destaques">
+      <div class="destaque"><span class="destaque-rotulo">💬 Bom papo</span><b>${mediaEstrela(s.categorias.bomPapo)}</b>${semMedia(s.categorias.bomPapo)}</div>
+      <div class="destaque"><span class="destaque-rotulo">✨ Beleza</span><b>${s.belezaMedia == null ? '—' : s.belezaMedia + '%'}</b>${semMedia(s.belezaMedia)}
+        <div class="barra"><i style="width:${s.belezaMedia || 0}%"></i></div></div>
+      <div class="destaque"><span class="destaque-rotulo">🔮 Possibilidade de futuro</span><b>${mediaEstrela(s.categorias.possibilidadeFuturo)}</b>${semMedia(s.categorias.possibilidadeFuturo)}</div>
+      <div class="destaque"><span class="destaque-rotulo">📅 Dates no app</span><b>${s.datesCount}</b><small>${s.datesCount === 1 ? 'date já deu' : 'dates já deu'}</small></div>
+    </div>
     ${secoes}`;
 }
 function fotoHtml(p) {
@@ -123,7 +132,7 @@ function telaEntrada(modo = 'cadastro', erro = '') {
   const cadastro = modo === 'cadastro';
   app.innerHTML = `
     <h1>O date acabou.<br>Agora avalia. ⭐</h1>
-    <p class="sub">No <b>AvaliaDate</b>, por Thales Chaves, as pessoas se avaliam com estrelas depois do encontro, igual no Uber: aparência, conversa, comportamento, o date em si, antes e depois, o pet da pessoa e até sinais de alerta. Por hora é tudo grátis.</p>
+    <p class="sub">No <b>AvaliaDate</b>, por Thales Chaves, as pessoas se avaliam com estrelas depois do encontro, igual no Uber. No perfil de cada um, o que mais importa aparece logo de cara: <b>bom papo</b>, <b>beleza</b>, <b>possibilidade de futuro</b> e <b>quantos dates a pessoa já deu</b> — e ainda tem conversa, comportamento, o pet da pessoa e até sinais de alerta. Por hora é tudo grátis.</p>
     ${erro ? `<div class="erro">${esc(erro)}</div>` : ''}
     <form id="form" class="card">
       ${cadastro ? `
