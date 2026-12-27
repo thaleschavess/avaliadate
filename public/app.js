@@ -586,7 +586,48 @@ async function iniciar() {
     }
   }
 }
-iniciar();
+// Link de redefinição de senha (?reset=...): a pessoa define a senha nova
+// ela mesma, sem mandar senha pra ninguém. Link de uso único, vence em 2h.
+const resetToken = new URLSearchParams(location.search).get('reset');
+if (resetToken) {
+  tabs.hidden = true;
+  app.innerHTML = `
+    <h1>Define tua senha nova 🔑</h1>
+    <p class="sub">Tua conta continua a mesma, com perfil e matches. Só a senha muda.</p>
+    <form id="form-reset" class="card">
+      <label>Senha nova</label>
+      <div class="senha-campo">
+        <input name="senha" id="senha" type="password" required minlength="6" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false">
+        <button type="button" class="mostrar-senha" id="mostrar-senha" aria-label="Mostrar senha">Mostrar</button>
+      </div>
+      <div id="form-erro"></div>
+      <button class="btn" id="form-btn">Salvar senha e entrar</button>
+    </form>`;
+  const campo = document.getElementById('senha');
+  const btnMostrar = document.getElementById('mostrar-senha');
+  btnMostrar.onclick = () => {
+    const mostrar = campo.type === 'password';
+    campo.type = mostrar ? 'text' : 'password';
+    btnMostrar.textContent = mostrar ? 'Ocultar' : 'Mostrar';
+    campo.focus();
+  };
+  document.getElementById('form-reset').onsubmit = async e => {
+    e.preventDefault();
+    const btn = document.getElementById('form-btn');
+    btn.disabled = true; btn.textContent = 'Salvando…';
+    try {
+      const dados = await post('/api/redefinir-senha', { token: resetToken, senha: new FormData(e.target).get('senha') });
+      guardarToken(dados && dados.token);
+      history.replaceState(null, '', '/');
+      iniciar();
+    } catch (err) {
+      document.getElementById('form-erro').innerHTML = `<div class="erro">${esc(err.message)}</div>`;
+      btn.disabled = false; btn.textContent = 'Salvar senha e entrar';
+    }
+  };
+} else {
+  iniciar();
+}
 
 // ---------- App instalável (PWA) ----------
 if ('serviceWorker' in navigator) {
@@ -604,7 +645,7 @@ if ('serviceWorker' in navigator) {
   };
   const mostrar = (texto, comBotao) => {
     caixa.innerHTML = `<div class="instalar-caixa">
-      <img src="/icon-192.png?v=3" alt="">
+      <img src="/icon-192.png?v=4" alt="">
       <p>${texto}</p>
       ${comBotao ? '<button class="btn-instalar" id="btn-instalar">Instalar app</button>' : ''}
       <button class="fechar" id="fechar-instalar" aria-label="Fechar aviso">✕</button>

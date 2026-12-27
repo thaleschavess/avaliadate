@@ -5,17 +5,17 @@
 // mesmo sem subir, os arquivos são atualizados em segundo plano a cada visita.
 'use strict';
 
-const CACHE = 'avaliadate-v3';
+const CACHE = 'avaliadate-v4';
 // Arquivos com ?v=<versão> têm cache forte/imutável no servidor; ao mudar
 // css/js/ícones, suba a versão aqui, no index.html e no manifest juntos.
 const ESTATICOS = [
   '/',
   '/index.html',
-  '/style.css?v=3',
-  '/app.js?v=3',
+  '/style.css?v=4',
+  '/app.js?v=4',
   '/manifest.webmanifest',
-  '/icon-192.png?v=3',
-  '/icon-512.png?v=3',
+  '/icon-192.png?v=4',
+  '/icon-512.png?v=4',
 ];
 
 self.addEventListener('install', event => {
