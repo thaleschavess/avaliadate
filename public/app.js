@@ -49,6 +49,18 @@ function limparToken() {
   tokenSessao = null;
   try { localStorage.removeItem(TOKEN_KEY); } catch {}
 }
+// Lembra o e-mail neste aparelho: quem ja tem conta cai direto na tela de
+// ENTRAR (com e-mail preenchido), nao na de cadastro. Cair no cadastro ao
+// abrir deslogado fazia a pessoa tentar recriar a conta e achar que a
+// conta antiga tinha sido apagada.
+const EMAIL_KEY = 'avaliadate-email';
+function lembrarEmail(email) {
+  if (typeof email !== 'string' || !email.includes('@')) return;
+  try { localStorage.setItem(EMAIL_KEY, email.trim().toLowerCase()); } catch {}
+}
+function emailLembrado() {
+  try { return localStorage.getItem(EMAIL_KEY) || ''; } catch { return ''; }
+}
 class ErroApi extends Error {
   constructor(mensagem, status, temporario) {
     super(mensagem);
@@ -212,6 +224,7 @@ function lerPet(f) {
 function telaEntrada(modo = 'cadastro', erro = '') {
   tabs.hidden = true;
   const cadastro = modo === 'cadastro';
+  const emailSalvo = emailLembrado();
   app.innerHTML = `
     <h1>O date acabou.<br>Agora avalia. ⭐</h1>
     <p class="sub">No <b>AvaliaDate</b>, por Thales Chaves, as pessoas se avaliam com estrelas depois do encontro, igual no Uber. No perfil de cada um, o que mais importa aparece logo de cara: <b>bom papo</b>, <b>beleza</b>, <b>possibilidade de futuro</b> e <b>quantos dates a pessoa já deu</b> — e ainda tem conversa, comportamento, o pet da pessoa e até sinais de alerta. Por hora é tudo grátis.</p>
@@ -225,7 +238,8 @@ function telaEntrada(modo = 'cadastro', erro = '') {
         <label>Foto (opcional)</label><input name="foto" type="file" accept="image/*">
         ${petCamposHtml(null)}
       ` : ''}
-      <label>E-mail</label><input name="email" type="email" required autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="email">
+      <label>E-mail</label><input name="email" type="email" required value="${esc(emailSalvo)}" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="email">
+      ${!cadastro && emailSalvo ? '<p class="meta">Tua conta continua aqui: é só colocar a senha e entrar. Sair do app não apaga a conta.</p>' : ''}
       <label>Senha</label>
       <div class="senha-campo">
         <input name="senha" id="senha" type="password" required minlength="6" autocomplete="${cadastro ? 'new-password' : 'current-password'}" autocapitalize="none" autocorrect="off" spellcheck="false">
@@ -267,8 +281,16 @@ function telaEntrada(modo = 'cadastro', erro = '') {
         dados = await post('/api/login', { email: f.get('email'), senha: f.get('senha') });
       }
       guardarToken(dados && dados.token);
+      lembrarEmail(f.get('email'));
       iniciar();
     } catch (err) {
+      // Cadastro com e-mail que ja existe: a conta NAO foi apagada. Leva
+      // direto pra tela de entrar, com o e-mail preenchido.
+      if (cadastro && err.status === 409) {
+        lembrarEmail(f.get('email'));
+        telaEntrada('login', 'Esse e-mail já tem conta no AvaliaDate, ela não foi apagada. Coloca tua senha e entra.');
+        return;
+      }
       // Sem redesenhar a tela: o que a pessoa digitou continua aí.
       const dica = err.temporario && cadastro
         ? ' Se o cadastro tiver sido criado mesmo assim, toca em Entrar com o mesmo e-mail e senha.'
@@ -495,13 +517,15 @@ async function telaPerfil() {
     }
   };
   document.getElementById('sair').onclick = async () => {
+    if (!confirm('Sair do AvaliaDate neste aparelho? Tua conta NÃO é apagada: pra voltar, é só entrar com teu e-mail e senha.')) return;
+    lembrarEmail(perfil.email);
     let confirmado = true;
     try { await post('/api/logout', {}); } catch { confirmado = false; }
     // Limpa o token local de qualquer jeito; no caminho normal o servidor
     // já invalidou a sessão acima.
     limparToken();
     eu = null;
-    telaEntrada('login', confirmado ? '' : 'Tu saiu neste aparelho, mas não consegui confirmar com o servidor. Se entrar de novo, uma sessão nova é criada.');
+    telaEntrada('login', confirmado ? 'Tu saiu neste aparelho. Tua conta continua aqui: coloca a senha pra entrar de novo.' : 'Tu saiu neste aparelho, mas não consegui confirmar com o servidor. Tua conta continua aqui: coloca a senha pra entrar de novo.');
   };
 }
 
@@ -524,6 +548,7 @@ async function iniciar() {
     try {
       const dados = await api('/api/eu', { timeoutMs: 25000 });
       guardarToken(dados && dados.token);
+      if (dados && dados.perfil) lembrarEmail(dados.perfil.email);
       eu = dados.perfil;
       telaDescobrir();
       return;
@@ -531,11 +556,14 @@ async function iniciar() {
       if (err.status === 401) {
         limparToken();
         eu = null;
-        telaEntrada('cadastro');
+        // Quem ja entrou neste aparelho vai pra tela de ENTRAR, nao pra de
+        // cadastro: a conta existe, so a sessao acabou.
+        if (emailLembrado()) telaEntrada('login', 'Tua sessão acabou neste aparelho, mas tua conta continua aqui. Coloca a senha pra entrar de novo.');
+        else telaEntrada('cadastro');
         return;
       }
       if (!err.temporario) {
-        telaEntrada('cadastro', err.message);
+        telaEntrada(emailLembrado() ? 'login' : 'cadastro', err.message);
         return;
       }
       if (tentativa < esperas.length) {
@@ -576,7 +604,7 @@ if ('serviceWorker' in navigator) {
   };
   const mostrar = (texto, comBotao) => {
     caixa.innerHTML = `<div class="instalar-caixa">
-      <img src="/icon-192.png?v=2" alt="">
+      <img src="/icon-192.png?v=3" alt="">
       <p>${texto}</p>
       ${comBotao ? '<button class="btn-instalar" id="btn-instalar">Instalar app</button>' : ''}
       <button class="fechar" id="fechar-instalar" aria-label="Fechar aviso">✕</button>
