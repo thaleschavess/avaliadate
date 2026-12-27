@@ -19,6 +19,13 @@ App de relacionamento onde as pessoas se avaliam com estrelas depois do date, ig
 - Perfil com quantos dates a pessoa já deu no app, nota média, barra de beleza com a média
   e, por seção, média de cada categoria respondida e histórico de comportamentos
   ("Abriu a porta — 4 de 5 dates"); sinais de alerta só aparecem quando aconteceram.
+- Pet no perfil: quem tem pet pode mostrar tipo (cachorro, gato ou outro), nome e uma
+  frase curta sobre ele, no cartão do Descobrir e no perfil (editável depois; quem não
+  tem marca que não tem). Na avaliação tem a seção Pet: gosta de animais e como trata
+  o pet em estrelas; sim/não para o pet participou do date, o pet é bonzinho e
+  tranquilo, falou do pet o date inteiro, topa date com pet junto e tem alergia a pet.
+  Se a pessoa avaliada não tem pet, a seção fica menor (gosta de animais, topa date
+  com pet, alergia). Médias e históricos de pet aparecem no perfil como as outras seções.
 - Denunciar e bloquear perfil. Só avalia quem deu match e registrou date, uma vez por date.
 - Por hora é tudo grátis. A estrutura de planos já existe no código (`PLANS` em `server.js`
   e o campo `plano` de cada usuário), pronta para a versão paga depois.

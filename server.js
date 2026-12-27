@@ -85,6 +85,8 @@ const CATEGORIAS = [
   'escolhaLugar', 'criatividade', 'duracao', 'vontadeRepetir', 'recomendaria',
   // Antes e depois
   'comunicacaoAntes', 'respondeuDepois',
+  // Pet
+  'gostaAnimais', 'trataPet',
 ];
 const COMPORTAMENTOS = [
   // Aparência
@@ -97,6 +99,8 @@ const COMPORTAMENTOS = [
   'chegouNoHorario', 'pagouOuDividiu', 'dariaOutroDate',
   // Antes e depois
   'confirmouEncontro', 'mandouMensagemDepois', 'cancelouRemarcou',
+  // Pet
+  'petParticipou', 'petBonzinho', 'falouDoPet', 'topaDateComPet', 'alergiaPet',
   // Sinais de alerta
   'bebeuDemais', 'atrasouMuito', 'foiGrosso', 'mentiu', 'pressaIrEmbora', 'sumiuDepois',
 ];
@@ -124,8 +128,22 @@ function stats(userId) {
     categorias, comportamentos,
   };
 }
+// Pet do perfil: { tem: true, tipo: 'cachorro'|'gato'|'outro', nome, frase }
+// ou { tem: false }. Usuários antigos sem o campo contam como "não informou".
+const PET_TIPOS = ['cachorro', 'gato', 'outro'];
+function parsePet(b) {
+  if (b === undefined) return undefined; // não mexeu
+  if (b === null) return { tem: false };
+  if (typeof b !== 'object' || Array.isArray(b) || typeof b.tem !== 'boolean') return null; // inválido
+  if (!b.tem) return { tem: false };
+  if (!PET_TIPOS.includes(b.tipo)) return null;
+  if (typeof b.nome !== 'string' || !b.nome.trim() || b.nome.trim().length > 40) return null;
+  if (b.frase !== undefined && b.frase !== null && (typeof b.frase !== 'string' || b.frase.trim().length > 120)) return null;
+  return { tem: true, tipo: b.tipo, nome: clean(b.nome, 40), frase: clean(b.frase, 120) };
+}
 function publicProfile(u) {
-  return { id: u.id, nome: u.nome, idade: u.idade, cidade: u.cidade, bio: u.bio, foto: u.foto || null, stats: stats(u.id) };
+  const pet = u.pet && u.pet.tem ? u.pet : null; // só aparece quem tem pet
+  return { id: u.id, nome: u.nome, idade: u.idade, cidade: u.cidade, bio: u.bio, foto: u.foto || null, pet, stats: stats(u.id) };
 }
 function isMatch(a, b) {
   return db.swipes.some(s => s.deId === a && s.paraId === b && s.gostou)
@@ -175,10 +193,12 @@ async function api(req, res, url) {
     if (!idade || idade < 18) return send(res, 400, { erro: 'O AvaliaDate é só para maiores de 18 anos.' });
     if (idade > 120) return send(res, 400, { erro: 'Idade inválida.' });
     if (db.users.some(u => u.email === email)) return send(res, 409, { erro: 'Esse e-mail já tem cadastro. Tenta entrar.' });
+    const pet = parsePet(b.pet);
+    if (pet === null) return send(res, 400, { erro: 'Dados do pet inválidos: tipo (cachorro, gato ou outro), nome até 40 letras e frase até 120.' });
     let foto = null;
     if (b.fotoDataUrl) foto = savePhoto(b.fotoDataUrl);
     else if (b.fotoUrl && /^https?:\/\//.test(b.fotoUrl)) foto = clean(b.fotoUrl, 500);
-    const user = { id: id(), nome, email, senhaHash: hashPassword(senha), idade, cidade, bio, foto, plano: 'free', criadoEm: now() };
+    const user = { id: id(), nome, email, senhaHash: hashPassword(senha), idade, cidade, bio, foto, pet: pet || { tem: false }, plano: 'free', criadoEm: now() };
     db.users.push(user); save();
     const token = createSession(user.id);
     return send(res, 201, { perfil: publicProfile(user) }, { 'Set-Cookie': cookie(token) });
@@ -200,7 +220,7 @@ async function api(req, res, url) {
 
   if (url.pathname === '/api/eu' && req.method === 'GET') {
     if (needAuth()) return;
-    return send(res, 200, { perfil: { ...publicProfile(me), email: me.email, plano: me.plano || 'free' }, planos: PLANS });
+    return send(res, 200, { perfil: { ...publicProfile(me), email: me.email, plano: me.plano || 'free', pet: me.pet || { tem: false } }, planos: PLANS });
   }
 
   if (url.pathname === '/api/eu' && req.method === 'PUT') {
@@ -209,6 +229,11 @@ async function api(req, res, url) {
     if (b.nome) me.nome = clean(b.nome, 60);
     if (b.cidade !== undefined) me.cidade = clean(b.cidade, 60);
     if (b.bio !== undefined) me.bio = clean(b.bio, 500);
+    if (b.pet !== undefined) {
+      const pet = parsePet(b.pet);
+      if (pet === null) return send(res, 400, { erro: 'Dados do pet inválidos: tipo (cachorro, gato ou outro), nome até 40 letras e frase até 120.' });
+      me.pet = pet;
+    }
     if (b.fotoDataUrl) me.foto = savePhoto(b.fotoDataUrl) || me.foto;
     else if (b.fotoUrl !== undefined) me.foto = /^https?:\/\//.test(b.fotoUrl) ? clean(b.fotoUrl, 500) : null;
     save();
