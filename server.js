@@ -88,6 +88,18 @@ let saveDirty = false;
 let saveInFlight = null;
 let retryTimer = null;
 
+// Grava e espera a confirmação remota. Usado nas operações críticas
+// (cadastro, login, logout): responder antes de persistir fazia a conta ou
+// a sessão sumir se a hospedagem reiniciasse logo em seguida, e a pessoa
+// achava que a conta tinha sido apagada.
+async function saveAndWait() {
+  save();
+  if (!USE_UPSTASH || !remoteReady) return;
+  clearTimeout(saveTimer);
+  await flushRemoteSave();
+  // Se algo mudou durante a gravação, grava a versão final também.
+  if (saveDirty && remoteReady && !retryTimer) await flushRemoteSave();
+}
 function save() {
   if (!USE_UPSTASH) {
     // Escrita local imediata e atômica: nada se perde se o processo encerrar
@@ -370,13 +382,20 @@ function readBody(req) {
     req.on('error', reject);
   });
 }
-// Limite simples de tentativas (login/cadastro) por IP
+// Limite simples de tentativas (login/cadastro) por IP + e-mail.
+// Atrás do proxy da hospedagem, req.socket.remoteAddress é o IP do proxy,
+// igual para todo mundo: contar só por ele fazia todos os usuários dividirem
+// o mesmo limite e travava o login de quem nem tinha tentado. O IP real vem
+// no primeiro item do x-forwarded-for, e a chave inclui o e-mail tentado.
 const attempts = new Map();
-function rateLimited(req) {
-  const ip = req.socket.remoteAddress || '?';
+function rateLimited(req, email) {
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const ip = forwarded || req.socket.remoteAddress || '?';
+  const chave = `${ip}|${String(email || '').toLowerCase()}`;
   const t = Date.now();
-  const list = (attempts.get(ip) || []).filter(x => t - x < 10 * 60 * 1000);
-  list.push(t); attempts.set(ip, list);
+  const list = (attempts.get(chave) || []).filter(x => t - x < 10 * 60 * 1000);
+  list.push(t); attempts.set(chave, list);
+  if (attempts.size > 5000) attempts.clear();
   return list.length > 30;
 }
 const emailOk = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
@@ -401,10 +420,18 @@ async function api(req, res, url) {
     });
   }
 
+  // Modo degradado (banco remoto ainda nao relido): NUNCA responder como se
+  // a conta nao existisse. Um 401/"e-mail sem cadastro" aqui fazia o front
+  // apagar o token e a pessoa achar que a conta foi apagada. 503 e erro
+  // temporario: o front mantem o login guardado e pede pra tentar de novo.
+  const degradado = () => USE_UPSTASH && !remoteReady;
+  const erroDegradado = () => send(res, 503, { erro: 'O servidor esta acordando e ainda nao carregou as contas. Tua conta nao foi apagada: espera um minutinho e tenta de novo.' });
+
   if (url.pathname === '/api/cadastro' && req.method === 'POST') {
-    if (rateLimited(req)) return send(res, 429, { erro: 'Muitas tentativas. Espera um pouco.' });
+    if (degradado()) return erroDegradado();
     const b = await readBody(req);
-    const nome = clean(b.nome, 60), email = clean(b.email, 120).toLowerCase(), senha = String(b.senha || '');
+    if (rateLimited(req, b.email)) return send(res, 429, { erro: 'Muitas tentativas. Espera um pouco.' });
+    const nome = clean(b.nome, 60), email = clean(b.email, 120).toLowerCase(), senha = String(b.senha || '').trim();
     const idade = parseInt(b.idade, 10), cidade = clean(b.cidade, 60), bio = clean(b.bio, 500);
     if (!nome || !emailOk(email)) return send(res, 400, { erro: 'Nome e e-mail válido são obrigatórios.' });
     if (senha.length < 6) return send(res, 400, { erro: 'A senha precisa de pelo menos 6 caracteres.' });
@@ -417,22 +444,28 @@ async function api(req, res, url) {
     if (b.fotoDataUrl) foto = savePhoto(b.fotoDataUrl);
     else if (b.fotoUrl && /^https?:\/\//.test(b.fotoUrl)) foto = clean(b.fotoUrl, 500);
     const user = { id: id(), nome, email, senhaHash: hashPassword(senha), idade, cidade, bio, foto, pet: pet || { tem: false }, plano: 'free', criadoEm: now() };
-    db.users.push(user); save();
+    db.users.push(user);
     const token = createSession(user.id);
+    await saveAndWait(); // conta e sessao persistidas antes de responder
     // Token também no corpo: o front guarda em localStorage e manda como
     // Bearer, para o login sobreviver mesmo se o cookie sumir.
     return send(res, 201, { perfil: publicProfile(user), token }, { 'Set-Cookie': cookie(token) });
   }
 
   if (url.pathname === '/api/login' && req.method === 'POST') {
-    if (rateLimited(req)) return send(res, 429, { erro: 'Muitas tentativas. Espera um pouco.' });
+    if (degradado()) return erroDegradado();
     const b = await readBody(req);
+    if (rateLimited(req, b.email)) return send(res, 429, { erro: 'Muitas tentativas. Espera um pouco.' });
     const user = db.users.find(u => u.email === clean(b.email, 120).toLowerCase());
     // Mensagens distintas para a pessoa não recriar a conta à toa: e-mail
     // sem cadastro é uma coisa, senha errada de conta existente é outra.
     if (!user) return send(res, 401, { erro: 'Esse e-mail ainda não tem cadastro. Cria teu perfil grátis.' });
-    if (!checkPassword(String(b.senha || ''), user.senhaHash)) return send(res, 401, { erro: 'Senha incorreta para esse e-mail.' });
+    // Aceita a senha como digitada e sem espacos nas pontas: espaco colado
+    // no cadastro ou no login (teclado do celular) nao pode trancar a conta.
+    const senhaDigitada = String(b.senha || '');
+    if (!checkPassword(senhaDigitada, user.senhaHash) && !checkPassword(senhaDigitada.trim(), user.senhaHash)) return send(res, 401, { erro: 'Senha incorreta para esse e-mail.' });
     const token = createSession(user.id);
+    await saveAndWait(); // sessao persistida antes de responder
     return send(res, 200, { perfil: publicProfile(user), token }, { 'Set-Cookie': cookie(token) });
   }
 
@@ -443,12 +476,13 @@ async function api(req, res, url) {
     if (hashes.size) {
       const antes = db.sessions.length;
       db.sessions = db.sessions.filter(s => !hashes.has(s.tokenHash));
-      if (db.sessions.length !== antes) save();
+      if (db.sessions.length !== antes) await saveAndWait();
     }
     return send(res, 200, { ok: true }, { 'Set-Cookie': 'sessao=; Path=/; HttpOnly; Max-Age=0; SameSite=Lax' });
   }
 
   if (url.pathname === '/api/eu' && req.method === 'GET') {
+    if (!me && degradado()) return erroDegradado();
     if (needAuth()) return;
     // Devolve o token válido apresentado para o front guardar em
     // localStorage: quem entrou só pelo cookie migra sem precisar relogar,
