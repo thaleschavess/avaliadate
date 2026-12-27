@@ -4,12 +4,21 @@ App de relacionamento onde as pessoas se avaliam com estrelas depois do date, ig
 
 - Cadastro e login de verdade (senha guardada com hash seguro), só para maiores de 18 anos.
 - Descoberta de perfis, curtir/passar e match quando os dois curtem.
-- Registro de date com o match e avaliação completa: nota geral, carisma, sorriso, bom papo,
-  pontualidade, índice de normalidade e chato (mais estrela = mais chato), barra de beleza
-  de 0 a 100% e sim/não para comportamentos (abriu a porta, chegou no horário, pagou ou
-  dividiu a conta, gentil com quem atendeu, ficou no celular, respeitou meus limites).
-- Perfil com quantos dates a pessoa já deu no app, nota média, barra de beleza com a média,
-  média de cada categoria e histórico de comportamentos ("Abriu a porta — 4 de 5 dates").
+- Registro de date com o match e avaliação completa em seções recolhíveis (só a nota geral
+  é obrigatória, o resto pode pular): aparência e primeira impressão (barra de beleza de
+  0 a 100%, estilo, higiene e cheiro, sorriso, energia, é igual à foto), conversa e conexão
+  (bom papo, carisma, humor, sabe escutar, inteligência, química, conversa fluiu, índice de
+  normalidade, chato — mais estrela = mais chato —, falou só de si, falou mal do ex),
+  comportamento e respeito (pontualidade, gentileza, segurança e conforto, educação à mesa,
+  abriu a porta, respeitou limites, ficou no celular, gentil com quem atendeu, insistiu,
+  ciúme), o date em si (lugar, criatividade, duração, vontade de repetir, recomendaria,
+  chegou no horário, pagou ou dividiu, daria outro date), antes e depois (comunicação,
+  confirmou, respondeu, mandou mensagem, cancelou em cima da hora) e sinais de alerta
+  (bebeu demais, atrasou muito, foi grosso(a), mentiu, pressa pra ir embora, sumiu depois).
+  Estrelas para qualidades, sim/não para comportamentos e fatos.
+- Perfil com quantos dates a pessoa já deu no app, nota média, barra de beleza com a média
+  e, por seção, média de cada categoria respondida e histórico de comportamentos
+  ("Abriu a porta — 4 de 5 dates"); sinais de alerta só aparecem quando aconteceram.
 - Denunciar e bloquear perfil. Só avalia quem deu match e registrou date, uma vez por date.
 - Por hora é tudo grátis. A estrutura de planos já existe no código (`PLANS` em `server.js`
   e o campo `plano` de cada usuário), pronta para a versão paga depois.

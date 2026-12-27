@@ -70,25 +70,57 @@ function sessionUser(req) {
 }
 
 // ---------- Estatísticas / perfil público ----------
-const CATEGORIAS = ['carisma', 'sorriso', 'bomPapo', 'pontualidade', 'normalidade', 'chato'];
-const COMPORTAMENTOS = ['abriuPorta', 'chegouNoHorario', 'pagouOuDividiu', 'gentilComAtendimento', 'ficouNoCelular', 'respeitouLimites'];
+// Avaliação pós-date completa, agrupada em seções na tela (ver public/app.js).
+// Estrelas (1-5) para qualidades graduáveis; sim/não para comportamentos e fatos;
+// barra 0-100% só para beleza. Tudo opcional além da nota geral: item pulado
+// fica ausente e não entra na média (avaliações antigas seguem válidas).
+const CATEGORIAS = [
+  // Aparência e primeira impressão
+  'estilo', 'higieneCheiro', 'sorriso', 'energiaPresenca',
+  // Conversa e conexão
+  'bomPapo', 'carisma', 'humor', 'sabeEscutar', 'inteligencia', 'quimica', 'conversaFluiu', 'normalidade', 'chato',
+  // Comportamento e respeito
+  'pontualidade', 'gentileza', 'segurancaConforto', 'educacaoMesa',
+  // O date em si
+  'escolhaLugar', 'criatividade', 'duracao', 'vontadeRepetir', 'recomendaria',
+  // Antes e depois
+  'comunicacaoAntes', 'respondeuDepois',
+];
+const COMPORTAMENTOS = [
+  // Aparência
+  'igualFoto',
+  // Conversa
+  'falouSoDeSi', 'falouMalDoEx',
+  // Comportamento e respeito
+  'abriuPorta', 'respeitouLimites', 'ficouNoCelular', 'gentilComAtendimento', 'insistiu', 'ciume',
+  // O date em si
+  'chegouNoHorario', 'pagouOuDividiu', 'dariaOutroDate',
+  // Antes e depois
+  'confirmouEncontro', 'mandouMensagemDepois', 'cancelouRemarcou',
+  // Sinais de alerta
+  'bebeuDemais', 'atrasouMuito', 'foiGrosso', 'mentiu', 'pressaIrEmbora', 'sumiuDepois',
+];
 function stats(userId) {
   const recebidas = db.ratings.filter(r => r.paraId === userId);
   const dates = db.dates.filter(d => d.aId === userId || d.bId === userId);
-  const media = campo => recebidas.length
-    ? Math.round((recebidas.reduce((s, r) => s + (r[campo] || 0), 0) / recebidas.length) * 10) / 10
-    : null;
+  // Média só sobre avaliações que responderam o item (número válido).
+  const media = campo => {
+    const valores = recebidas.map(r => r[campo]).filter(v => typeof v === 'number' && isFinite(v));
+    return valores.length ? Math.round((valores.reduce((s, v) => s + v, 0) / valores.length) * 10) / 10 : null;
+  };
   const comportamentos = {};
   for (const c of COMPORTAMENTOS) {
-    comportamentos[c] = { sim: recebidas.filter(r => r.comportamentos && r.comportamentos[c]).length, total: recebidas.length };
+    const respondidas = recebidas.filter(r => r.comportamentos && typeof r.comportamentos[c] === 'boolean');
+    comportamentos[c] = { sim: respondidas.filter(r => r.comportamentos[c]).length, total: respondidas.length };
   }
   const categorias = {};
   for (const c of CATEGORIAS) categorias[c] = media(c);
+  const belezas = recebidas.map(r => r.beleza).filter(v => typeof v === 'number' && isFinite(v));
   return {
     datesCount: dates.length,
     avaliacoesCount: recebidas.length,
     notaMedia: media('notaGeral'),
-    belezaMedia: recebidas.length ? Math.round(recebidas.reduce((s, r) => s + (r.beleza || 0), 0) / recebidas.length) : null,
+    belezaMedia: belezas.length ? Math.round(belezas.reduce((s, v) => s + v, 0) / belezas.length) : null,
     categorias, comportamentos,
   };
 }
@@ -235,12 +267,29 @@ async function api(req, res, url) {
     const paraId = date.aId === me.id ? date.bId : date.aId;
     if (paraId === me.id) return send(res, 400, { erro: 'Ninguém avalia a si mesmo.' });
     if (db.ratings.some(r => r.dateId === date.id && r.deId === me.id)) return send(res, 409, { erro: 'Tu já avaliou esse date.' });
-    const estrela = v => { const n = parseInt(v, 10); return n >= 1 && n <= 5 ? n : null; };
-    const notaGeral = estrela(b.notaGeral);
-    if (!notaGeral) return send(res, 400, { erro: 'Dá a nota geral em estrelas (1 a 5).' });
-    const rating = { id: id(), dateId: date.id, deId: me.id, paraId, notaGeral, beleza: Math.max(0, Math.min(100, parseInt(b.beleza, 10) || 0)), comportamentos: {}, em: now() };
-    for (const c of CATEGORIAS) rating[c] = estrela(b[c]) || notaGeral;
-    for (const c of COMPORTAMENTOS) rating.comportamentos[c] = !!(b.comportamentos && b.comportamentos[c]);
+    // Validação estrita: só itens conhecidos, tipos e faixas certos.
+    // Item opcional ausente/null é pulado; item presente inválido é rejeitado.
+    const estrelaValida = v => Number.isInteger(v) && v >= 1 && v <= 5;
+    if (!estrelaValida(b.notaGeral)) return send(res, 400, { erro: 'Dá a nota geral em estrelas (1 a 5).' });
+    const rating = { id: id(), dateId: date.id, deId: me.id, paraId, notaGeral: b.notaGeral, comportamentos: {}, em: now() };
+    if (b.beleza !== undefined && b.beleza !== null) {
+      if (!Number.isInteger(b.beleza) || b.beleza < 0 || b.beleza > 100) return send(res, 400, { erro: 'A barra de beleza vai de 0 a 100%.' });
+      rating.beleza = b.beleza;
+    }
+    for (const c of CATEGORIAS) {
+      if (b[c] === undefined || b[c] === null) continue;
+      if (!estrelaValida(b[c])) return send(res, 400, { erro: 'Categoria em estrelas precisa ser de 1 a 5.' });
+      rating[c] = b[c];
+    }
+    if (b.comportamentos !== undefined && b.comportamentos !== null) {
+      if (typeof b.comportamentos !== 'object' || Array.isArray(b.comportamentos)) return send(res, 400, { erro: 'Comportamentos inválidos.' });
+      for (const c of COMPORTAMENTOS) {
+        const v = b.comportamentos[c];
+        if (v === undefined || v === null) continue;
+        if (typeof v !== 'boolean') return send(res, 400, { erro: 'Comportamento precisa ser sim ou não.' });
+        rating.comportamentos[c] = v;
+      }
+    }
     db.ratings.push(rating); save();
     return send(res, 201, { ok: true, perfilAvaliado: publicProfile(db.users.find(u => u.id === paraId)) });
   }
