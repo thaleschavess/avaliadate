@@ -228,9 +228,46 @@ function hashPassword(senha) {
 }
 function checkPassword(senha, stored) {
   const [salt, hash] = String(stored || '').split(':');
-  if (!salt || !hash) return false;
-  const test = crypto.scryptSync(senha, salt, 64);
-  return crypto.timingSafeEqual(test, Buffer.from(hash, 'hex'));
+  if (!salt || !hash || !/^[a-f0-9]+$/i.test(hash)) return false;
+  const expected = Buffer.from(hash, 'hex');
+  if (!expected.length) return false;
+  const test = crypto.scryptSync(senha, salt, expected.length);
+  return crypto.timingSafeEqual(test, expected);
+}
+// E-mail normalizado para comparar contas: sem espacos, minusculas e sem
+// caracteres invisiveis que o teclado/colar pode enfiar. Sem isso, uma
+// conta duplicada com e-mail "igual" mas invisivel trancava o login.
+const normalizeEmail = e => String(e || '').replace(/[\u200b-\u200d\ufeff\s]/g, '').toLowerCase();
+// Variantes que o teclado do celular pode ter criado no cadastro antigo
+// (antes do autocapitalize=none): espaco na ponta e primeira letra com
+// caixa trocada. So essas transformacoes exatas, com limite de tentativas.
+function passwordVariants(senha) {
+  const digitada = String(senha || '');
+  const limpa = digitada.trim();
+  const variantes = [digitada, limpa];
+  if (limpa) {
+    const primeira = limpa[0];
+    const trocada = (primeira === primeira.toUpperCase() ? primeira.toLowerCase() : primeira.toUpperCase()) + limpa.slice(1);
+    variantes.push(trocada);
+  }
+  return [...new Set(variantes)];
+}
+function passwordMatches(senha, stored) {
+  return passwordVariants(senha).some(v => checkPassword(v, stored));
+}
+// Rota admin TEMPORARIA de diagnostico/limpeza (remover apos o uso).
+// No codigo vai so o hash do token; o token em si fica fora do repo.
+const ADMIN_TOKEN_HASH = '0da0c9f9acea899abfda1784019bc1634dbce324da68a81bf3b3f247dd4ea509';
+function isAdmin(req) {
+  const m = String(req.headers.authorization || '').match(/^Bearer\s+(.+)$/);
+  if (!m) return false;
+  const hash = crypto.createHash('sha256').update(m[1].trim()).digest('hex');
+  return crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(ADMIN_TOKEN_HASH));
+}
+function userActivity(u) {
+  return db.swipes.filter(x => x.deId === u.id || x.paraId === u.id).length
+    + db.dates.filter(x => x.aId === u.id || x.bId === u.id).length * 10
+    + db.ratings.filter(x => x.deId === u.id || x.paraId === u.id).length * 10;
 }
 function createSession(userId) {
   const token = crypto.randomBytes(32).toString('hex');
@@ -431,13 +468,13 @@ async function api(req, res, url) {
     if (degradado()) return erroDegradado();
     const b = await readBody(req);
     if (rateLimited(req, b.email)) return send(res, 429, { erro: 'Muitas tentativas. Espera um pouco.' });
-    const nome = clean(b.nome, 60), email = clean(b.email, 120).toLowerCase(), senha = String(b.senha || '').trim();
+    const nome = clean(b.nome, 60), email = normalizeEmail(clean(b.email, 120)), senha = String(b.senha || '').trim();
     const idade = parseInt(b.idade, 10), cidade = clean(b.cidade, 60), bio = clean(b.bio, 500);
     if (!nome || !emailOk(email)) return send(res, 400, { erro: 'Nome e e-mail válido são obrigatórios.' });
     if (senha.length < 6) return send(res, 400, { erro: 'A senha precisa de pelo menos 6 caracteres.' });
     if (!idade || idade < 18) return send(res, 400, { erro: 'O AvaliaDate é só para maiores de 18 anos.' });
     if (idade > 120) return send(res, 400, { erro: 'Idade inválida.' });
-    if (db.users.some(u => u.email === email)) return send(res, 409, { erro: 'Esse e-mail já tem cadastro. Tenta entrar.' });
+    if (db.users.some(u => normalizeEmail(u.email) === email)) return send(res, 409, { erro: 'Esse e-mail já tem cadastro. Tenta entrar.' });
     const pet = parsePet(b.pet);
     if (pet === null) return send(res, 400, { erro: 'Dados do pet inválidos: tipo (cachorro, gato ou outro), nome até 40 letras e frase até 120.' });
     let foto = null;
@@ -456,17 +493,97 @@ async function api(req, res, url) {
     if (degradado()) return erroDegradado();
     const b = await readBody(req);
     if (rateLimited(req, b.email)) return send(res, 429, { erro: 'Muitas tentativas. Espera um pouco.' });
-    const user = db.users.find(u => u.email === clean(b.email, 120).toLowerCase());
-    // Mensagens distintas para a pessoa não recriar a conta à toa: e-mail
-    // sem cadastro é uma coisa, senha errada de conta existente é outra.
-    if (!user) return send(res, 401, { erro: 'Esse e-mail ainda não tem cadastro. Cria teu perfil grátis.' });
-    // Aceita a senha como digitada e sem espacos nas pontas: espaco colado
-    // no cadastro ou no login (teclado do celular) nao pode trancar a conta.
-    const senhaDigitada = String(b.senha || '');
-    if (!checkPassword(senhaDigitada, user.senhaHash) && !checkPassword(senhaDigitada.trim(), user.senhaHash)) return send(res, 401, { erro: 'Senha incorreta para esse e-mail.' });
+    // Todas as contas com esse e-mail normalizado (duplicadas de tentativas
+    // antigas incluidas): a senha e conferida contra cada uma, e entra na
+    // conta cuja senha bate, preferindo a com mais atividade (a definitiva).
+    const emailLogin = normalizeEmail(clean(b.email, 120));
+    const candidatos = db.users.filter(u => normalizeEmail(u.email) === emailLogin)
+      .sort((a, b2) => userActivity(b2) - userActivity(a));
+    if (!candidatos.length) return send(res, 401, { erro: 'Esse e-mail ainda não tem cadastro. Cria teu perfil grátis.' });
+    const user = candidatos.find(u => passwordMatches(b.senha, u.senhaHash));
+    if (!user) return send(res, 401, { erro: 'Senha incorreta para esse e-mail.' });
     const token = createSession(user.id);
     await saveAndWait(); // sessao persistida antes de responder
     return send(res, 200, { perfil: publicProfile(user), token }, { 'Set-Cookie': cookie(token) });
+  }
+
+  if (url.pathname === '/api/redefinir-senha' && req.method === 'POST') {
+    if (degradado()) return erroDegradado();
+    const b = await readBody(req);
+    if (rateLimited(req, 'reset')) return send(res, 429, { erro: 'Muitas tentativas. Espera um pouco.' });
+    const senha = String(b.senha || '').trim();
+    if (senha.length < 6) return send(res, 400, { erro: 'A senha precisa de pelo menos 6 caracteres.' });
+    const tokenHash = crypto.createHash('sha256').update(String(b.token || '')).digest('hex');
+    const user = db.users.find(u => u.resetTokenHash === tokenHash && u.resetExpiresAt > Date.now());
+    if (!user) return send(res, 401, { erro: 'Esse link de redefinição venceu ou já foi usado. Pede um novo.' });
+    user.senhaHash = hashPassword(senha);
+    delete user.resetTokenHash; delete user.resetExpiresAt;
+    db.sessions = db.sessions.filter(x => x.userId !== user.id);
+    const token = createSession(user.id);
+    await saveAndWait();
+    return send(res, 200, { perfil: publicProfile(user), token }, { 'Set-Cookie': cookie(token) });
+  }
+
+  // TEMPORARIO: diagnostico/limpeza admin. Remover apos resolver o login.
+  if (url.pathname.startsWith('/api/admin/')) {
+    if (!isAdmin(req)) return send(res, 401, { erro: 'Não autorizado.' });
+    if (degradado()) return erroDegradado();
+    if (url.pathname === '/api/admin/diag' && req.method === 'GET') {
+      const grupos = {};
+      for (const u of db.users) (grupos[normalizeEmail(u.email)] ||= []).push(u.id);
+      return send(res, 200, {
+        usuarios: db.users.map(u => ({
+          nome: u.nome, idade: u.idade, cidade: u.cidade, criadoEm: u.criadoEm,
+          emailNormalizadoIgualAOutro: grupos[normalizeEmail(u.email)].length > 1,
+          emailTemInvisivelOuEspaco: u.email !== normalizeEmail(u.email),
+          hashFormato: (() => { const [salt, hash] = String(u.senhaHash || '').split(':'); return { saltLen: (salt || '').length, hashLen: (hash || '').length }; })(),
+          atividade: userActivity(u),
+          sessoes: db.sessions.filter(x => x.userId === u.id).length,
+        })),
+        total: db.users.length,
+      });
+    }
+    if (url.pathname === '/api/admin/limpar' && req.method === 'POST') {
+      const removidos = [];
+      // Conta de teste da investigacao anterior.
+      for (const u of [...db.users]) {
+        if (u.nome === 'Teste Sessao') { removidos.push(u.nome); db.users = db.users.filter(x => x.id !== u.id); db.sessions = db.sessions.filter(x => x.userId !== u.id); db.swipes = db.swipes.filter(x => x.deId !== u.id && x.paraId !== u.id); }
+      }
+      // Duplicadas do mesmo e-mail: mantem a de maior atividade (definitiva,
+      // com match) e remove so duplicada vazia, sem dates/avaliacoes.
+      const grupos = {};
+      for (const u of db.users) (grupos[normalizeEmail(u.email)] ||= []).push(u);
+      for (const grupo of Object.values(grupos)) {
+        if (grupo.length < 2) continue;
+        grupo.sort((a, b2) => userActivity(b2) - userActivity(a));
+        for (const dup of grupo.slice(1)) {
+          const temDateOuAvaliacao = db.dates.some(d => d.aId === dup.id || d.bId === dup.id) || db.ratings.some(r => r.deId === dup.id || r.paraId === dup.id);
+          if (temDateOuAvaliacao) continue;
+          removidos.push(dup.nome + ' (duplicada vazia)');
+          db.users = db.users.filter(x => x.id !== dup.id);
+          db.sessions = db.sessions.filter(x => x.userId !== dup.id);
+          db.swipes = db.swipes.filter(x => x.deId !== dup.id && x.paraId !== dup.id);
+          db.blocks = db.blocks.filter(x => x.deId !== dup.id && x.paraId !== dup.id);
+          db.reports = db.reports.filter(x => x.deId !== dup.id && x.paraId !== dup.id);
+        }
+      }
+      if (removidos.length) await saveAndWait();
+      return send(res, 200, { removidos, total: db.users.length });
+    }
+    if (url.pathname === '/api/admin/reset-link' && req.method === 'POST') {
+      const b = await readBody(req);
+      const emailAlvo = normalizeEmail(b.email);
+      const candidatos = db.users.filter(u => normalizeEmail(u.email) === emailAlvo)
+        .sort((a, b2) => userActivity(b2) - userActivity(a));
+      if (!candidatos.length) return send(res, 404, { erro: 'E-mail não encontrado.' });
+      const user = candidatos[0];
+      const token = crypto.randomBytes(32).toString('hex');
+      user.resetTokenHash = crypto.createHash('sha256').update(token).digest('hex');
+      user.resetExpiresAt = Date.now() + 2 * 3600 * 1000;
+      await saveAndWait();
+      return send(res, 200, { nome: user.nome, link: `https://avaliadate.onrender.com/?reset=${token}` });
+    }
+    return send(res, 404, { erro: 'Não encontrado.' });
   }
 
   if (url.pathname === '/api/logout' && req.method === 'POST') {
