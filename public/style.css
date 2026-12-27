@@ -1,0 +1,52 @@
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--vermelho:#e0245e;--laranja:#f57c20;--ink:#1a1a22;--muted:#6b6b76;--bg:#fff8f5;--card:#fff;--line:#f0e2da}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);padding-bottom:84px}
+header{display:flex;align-items:center;gap:10px;padding:16px 20px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.logo{font-size:26px;font-weight:900;letter-spacing:-.5px}
+.logo span{color:var(--vermelho)}
+.por{color:var(--muted);font-size:13px;margin-top:6px}
+.selo{margin-left:auto;background:#e8f7ee;color:#137333;font-weight:800;font-size:12px;padding:5px 10px;border-radius:999px}
+main{max-width:560px;margin:0 auto;padding:20px 16px}
+h1{font-size:28px;line-height:1.2;margin-bottom:8px}
+h2{font-size:20px;margin:18px 0 10px}
+p.sub{color:var(--muted);margin-bottom:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;margin-bottom:16px;box-shadow:0 4px 18px rgba(224,36,94,.06)}
+.foto{width:100%;aspect-ratio:4/5;object-fit:cover;border-radius:16px;background:linear-gradient(135deg,#ffd9e4,#ffe9d6);display:block}
+.sem-foto{display:flex;align-items:center;justify-content:center;font-size:84px;font-weight:900;color:var(--vermelho)}
+.nome{font-size:24px;font-weight:800;margin-top:14px}
+.meta{color:var(--muted);margin:4px 0 8px}
+.bio{margin:8px 0 4px;line-height:1.45}
+.nota{display:flex;align-items:center;gap:8px;margin:12px 0;font-weight:700}
+.estrelas{color:#f5a623;letter-spacing:2px}
+.barra{height:12px;background:#f3e3ea;border-radius:999px;overflow:hidden;margin:6px 0 2px}
+.barra>i{display:block;height:100%;background:linear-gradient(90deg,var(--laranja),var(--vermelho));border-radius:999px}
+.rotulo{font-size:13px;color:var(--muted);display:flex;justify-content:space-between}
+.cats{display:grid;grid-template-columns:1fr 1fr;gap:8px 16px;margin-top:12px;font-size:14px}
+.cats b{float:right}
+.comp{margin-top:12px;font-size:14px;line-height:1.9;color:#333}
+.acoes{display:flex;gap:12px;margin-top:16px}
+button{font:inherit;cursor:pointer;border:0;border-radius:999px;padding:14px 20px;font-weight:800}
+.btn-sim{flex:1;background:var(--vermelho);color:#fff;font-size:17px}
+.btn-nao{flex:1;background:#fff;border:2px solid var(--line);color:var(--muted);font-size:17px}
+.btn{width:100%;background:var(--vermelho);color:#fff;font-size:16px;margin-top:14px}
+.btn-claro{width:100%;background:#fff;border:2px solid var(--line);color:var(--ink);margin-top:10px}
+.link{background:none;color:var(--vermelho);padding:8px;font-weight:700}
+.mini{font-size:13px;color:var(--muted);background:none;padding:6px}
+label{display:block;font-weight:700;font-size:14px;margin:14px 0 6px}
+input,textarea{width:100%;font:inherit;padding:13px 14px;border:2px solid var(--line);border-radius:14px;background:#fff}
+input:focus,textarea:focus{outline:2px solid var(--vermelho);border-color:transparent}
+.erro{background:#fde8ee;color:#a4133c;padding:12px 14px;border-radius:14px;margin:12px 0;font-weight:600}
+.ok{background:#e8f7ee;color:#137333;padding:12px 14px;border-radius:14px;margin:12px 0;font-weight:600}
+nav#tabs{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);display:flex;z-index:5}
+nav#tabs button{flex:1;background:none;border-radius:0;padding:16px 4px;color:var(--muted);font-size:15px}
+nav#tabs button.ativo{color:var(--vermelho)}
+.avaliar .linha{display:flex;align-items:center;justify-content:space-between;margin:12px 0}
+.avaliar .stars button{background:none;font-size:30px;padding:2px;color:#ddd}
+.avaliar .stars button.on{color:#f5a623}
+.avaliar input[type=range]{padding:0;border:0;accent-color:var(--vermelho)}
+.simnao{display:flex;gap:8px}
+.simnao button{padding:8px 18px;background:#fff;border:2px solid var(--line);color:var(--muted)}
+.simnao button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.match-foto{width:64px;height:64px;border-radius:50%;object-fit:cover;background:#ffd9e4;flex:none}
+.match-linha{display:flex;gap:14px;align-items:center}
+.vazio{text-align:center;color:var(--muted);padding:48px 16px;line-height:1.6}

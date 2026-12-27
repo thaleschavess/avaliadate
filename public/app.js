@@ -1,0 +1,265 @@
+'use strict';
+const app = document.getElementById('app');
+const tabs = document.getElementById('tabs');
+let eu = null;
+
+const CATS = [['carisma','Carisma'],['sorriso','Sorriso'],['bomPapo','Bom papo'],['pontualidade','Pontualidade'],['normalidade','Índice de normalidade'],['chato','Chato']];
+const COMPS = [['abriuPorta','Abriu a porta'],['chegouNoHorario','Chegou no horário'],['pagouOuDividiu','Pagou ou dividiu a conta'],['gentilComAtendimento','Gentil com quem atendeu'],['ficouNoCelular','Ficou no celular'],['respeitouLimites','Respeitou meus limites']];
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.erro || 'Algo deu errado.');
+  return data;
+}
+const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body) });
+
+function estrelas(nota) {
+  if (nota == null) return '<span class="estrelas">☆☆☆☆☆</span> sem avaliações ainda';
+  const cheias = Math.round(nota);
+  return `<span class="estrelas">${'★'.repeat(cheias)}${'☆'.repeat(5 - cheias)}</span> ${nota.toFixed(1).replace('.', ',')}`;
+}
+function statsHtml(p) {
+  const s = p.stats;
+  const cats = CATS.map(([k, nome]) => `<div>${nome} <b>${s.categorias[k] == null ? '—' : s.categorias[k].toFixed(1).replace('.', ',') + ' ★'}</b></div>`).join('');
+  const comps = s.avaliacoesCount ? COMPS.map(([k, nome]) => {
+    const c = s.comportamentos[k];
+    return `<div>${nome} — ${c.sim} de ${c.total} ${c.total === 1 ? 'date' : 'dates'}</div>`;
+  }).join('') : '';
+  return `
+    <div class="nota">${estrelas(s.notaMedia)} <span style="color:var(--muted);font-weight:600">· ${s.datesCount} ${s.datesCount === 1 ? 'date' : 'dates'} no app</span></div>
+    <div class="rotulo"><span>Beleza</span><span>${s.belezaMedia == null ? 'sem média ainda' : s.belezaMedia + '%'}</span></div>
+    <div class="barra"><i style="width:${s.belezaMedia || 0}%"></i></div>
+    <div class="cats">${cats}</div>
+    ${comps ? `<div class="comp"><b>Nos dates:</b>${comps}</div>` : ''}`;
+}
+function fotoHtml(p) {
+  return p.foto
+    ? `<img class="foto" src="${esc(p.foto)}" alt="Foto de ${esc(p.nome)}">`
+    : `<div class="foto sem-foto">${esc((p.nome || '?')[0].toUpperCase())}</div>`;
+}
+function perfilCard(p, botoes = '') {
+  return `<div class="card">${fotoHtml(p)}
+    <div class="nome">${esc(p.nome)}, ${p.idade}</div>
+    <div class="meta">${esc(p.cidade || '')}</div>
+    ${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ''}
+    ${statsHtml(p)}${botoes}</div>`;
+}
+
+// ---------- Telas de entrada ----------
+function telaEntrada(modo = 'cadastro', erro = '') {
+  tabs.hidden = true;
+  const cadastro = modo === 'cadastro';
+  app.innerHTML = `
+    <h1>O date acabou.<br>Agora avalia. ⭐</h1>
+    <p class="sub">No <b>AvaliaDate</b>, por Thales Chaves, as pessoas se avaliam com estrelas depois do encontro, igual no Uber: carisma, sorriso, bom papo, abriu a porta ou não abriu, barra de beleza e muito mais. Por hora é tudo grátis.</p>
+    ${erro ? `<div class="erro">${esc(erro)}</div>` : ''}
+    <form id="form" class="card">
+      ${cadastro ? `
+        <label>Nome</label><input name="nome" required maxlength="60" autocomplete="name">
+        <label>Idade (só 18+)</label><input name="idade" type="number" min="18" max="120" required>
+        <label>Cidade</label><input name="cidade" maxlength="60">
+        <label>Sobre ti</label><textarea name="bio" rows="3" maxlength="500" placeholder="Conta um pouco de ti..."></textarea>
+        <label>Foto (opcional)</label><input name="foto" type="file" accept="image/*">
+      ` : ''}
+      <label>E-mail</label><input name="email" type="email" required autocomplete="email">
+      <label>Senha</label><input name="senha" type="password" required minlength="6" autocomplete="${cadastro ? 'new-password' : 'current-password'}">
+      <button class="btn">${cadastro ? 'Criar meu perfil grátis' : 'Entrar'}</button>
+    </form>
+    <p style="text-align:center">${cadastro ? 'Já tem perfil?' : 'Ainda não tem perfil?'}
+      <button class="link" id="trocar">${cadastro ? 'Entrar' : 'Criar perfil'}</button></p>`;
+  document.getElementById('trocar').onclick = () => telaEntrada(cadastro ? 'login' : 'cadastro');
+  document.getElementById('form').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try {
+      if (cadastro) {
+        const foto = f.get('foto');
+        const fotoDataUrl = foto && foto.size ? await fotoReduzida(foto) : null;
+        await post('/api/cadastro', { nome: f.get('nome'), idade: f.get('idade'), cidade: f.get('cidade'), bio: f.get('bio'), email: f.get('email'), senha: f.get('senha'), fotoDataUrl });
+      } else {
+        await post('/api/login', { email: f.get('email'), senha: f.get('senha') });
+      }
+      iniciar();
+    } catch (err) { telaEntrada(modo, err.message); }
+  };
+}
+function fotoReduzida(file) {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      const max = 800, esc2 = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = img.width * esc2; c.height = img.height * esc2;
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      resolve(c.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => resolve(null);
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+// ---------- Descobrir ----------
+async function telaDescobrir() {
+  marcarTab('descobrir');
+  app.innerHTML = '<p class="vazio">Carregando perfis...</p>';
+  const { perfis } = await api('/api/descobrir');
+  if (!perfis.length) {
+    app.innerHTML = '<div class="vazio"><h2>Ninguém novo por aqui</h2><p>Chama mais gente pro AvaliaDate. Quando alguém se cadastrar, aparece aqui.</p></div>';
+    return;
+  }
+  const p = perfis[0];
+  app.innerHTML = perfilCard(p, `
+    <div class="acoes">
+      <button class="btn-nao" id="passar">✕ Passar</button>
+      <button class="btn-sim" id="curtir">♥ Curtir</button>
+    </div>
+    <div style="text-align:center;margin-top:8px">
+      <button class="mini" id="denunciar">Denunciar</button> ·
+      <button class="mini" id="bloquear">Bloquear</button>
+    </div>`);
+  const swipe = async gostou => {
+    const r = await post('/api/curtir', { paraId: p.id, gostou });
+    if (r.match) alert(`Deu match com ${p.nome}! Vai em Matches pra registrar o date e avaliar depois.`);
+    telaDescobrir();
+  };
+  document.getElementById('curtir').onclick = () => swipe(true);
+  document.getElementById('passar').onclick = () => swipe(false);
+  document.getElementById('bloquear').onclick = async () => { await post('/api/bloquear', { paraId: p.id }); telaDescobrir(); };
+  document.getElementById('denunciar').onclick = async () => {
+    const motivo = prompt('Qual o motivo da denúncia?');
+    if (motivo !== null) { await post('/api/denunciar', { paraId: p.id, motivo }); alert('Denúncia registrada. Obrigado.'); }
+  };
+}
+
+// ---------- Matches e avaliação ----------
+async function telaMatches() {
+  marcarTab('matches');
+  app.innerHTML = '<p class="vazio">Carregando matches...</p>';
+  const { matches } = await api('/api/matches');
+  if (!matches.length) {
+    app.innerHTML = '<div class="vazio"><h2>Sem matches ainda</h2><p>Curte alguém em Descobrir. Se a pessoa também te curtir, dá match e vocês podem registrar o date pra se avaliar.</p></div>';
+    return;
+  }
+  app.innerHTML = '<h1>Teus matches</h1>' + matches.map((m, i) => `
+    <div class="card">
+      <div class="match-linha">
+        ${m.perfil.foto ? `<img class="match-foto" src="${esc(m.perfil.foto)}" alt="">` : `<div class="match-foto sem-foto" style="font-size:28px">${esc(m.perfil.nome[0].toUpperCase())}</div>`}
+        <div><div style="font-weight:800;font-size:19px">${esc(m.perfil.nome)}, ${m.perfil.idade}</div>
+        <div class="meta">${estrelas(m.perfil.stats.notaMedia)} · ${m.perfil.stats.datesCount} dates no app</div></div>
+      </div>
+      ${m.dates.map(d => `<p style="margin-top:12px">📅 Date em ${esc(d.quando)} —
+        ${d.euAvaliei ? '<b>tu já avaliou ✓</b>' : `<button class="link" data-avaliar="${d.id}" data-nome="${esc(m.perfil.nome)}">Avaliar esse date ⭐</button>`}
+        ${d.outroAvaliou ? '· a pessoa já te avaliou' : ''}</p>`).join('')}
+      <button class="btn-claro" data-date="${m.perfil.id}">Registrar um date com ${esc(m.perfil.nome.split(' ')[0])}</button>
+      <div style="text-align:center"><button class="mini" data-bloquear="${m.perfil.id}">Bloquear</button></div>
+    </div>`).join('');
+  app.querySelectorAll('[data-date]').forEach(b => b.onclick = async () => {
+    await post('/api/dates', { paraId: b.dataset.date });
+    telaMatches();
+  });
+  app.querySelectorAll('[data-bloquear]').forEach(b => b.onclick = async () => {
+    await post('/api/bloquear', { paraId: b.dataset.bloquear });
+    telaMatches();
+  });
+  app.querySelectorAll('[data-avaliar]').forEach(b => b.onclick = () => telaAvaliar(b.dataset.avaliar, b.dataset.nome));
+}
+
+function telaAvaliar(dateId, nome) {
+  const notas = { notaGeral: 0 };
+  CATS.forEach(([k]) => notas[k] = 0);
+  const comps = {};
+  const linhaEstrelas = (campo, rotulo) => `
+    <div class="linha"><span>${rotulo}</span>
+      <span class="stars" data-campo="${campo}">${[1,2,3,4,5].map(n => `<button type="button" data-n="${n}">★</button>`).join('')}</span></div>`;
+  app.innerHTML = `
+    <h1>Como foi o date com ${esc(nome)}?</h1>
+    <p class="sub">Avalia com sinceridade, igual no Uber. A média aparece no perfil da pessoa.</p>
+    <form id="form" class="card avaliar">
+      ${linhaEstrelas('notaGeral', '<b>Nota geral</b>')}
+      ${CATS.map(([k, r]) => linhaEstrelas(k, r + (k === 'chato' ? ' (mais estrela = mais chato)' : ''))).join('')}
+      <label>Beleza: <span id="belezaValor">50</span>%</label>
+      <input type="range" id="beleza" min="0" max="100" value="50">
+      <h2>No date, a pessoa...</h2>
+      ${COMPS.map(([k, r]) => `
+        <div class="linha"><span>${r}?</span>
+          <span class="simnao" data-comp="${k}"><button type="button" data-v="1">Sim</button><button type="button" data-v="0">Não</button></span></div>`).join('')}
+      <div id="erro"></div>
+      <button class="btn">Enviar avaliação</button>
+      <button type="button" class="btn-claro" id="voltar">Voltar</button>
+    </form>`;
+  app.querySelectorAll('.stars').forEach(grupo => {
+    grupo.querySelectorAll('button').forEach(b => b.onclick = () => {
+      notas[grupo.dataset.campo] = +b.dataset.n;
+      grupo.querySelectorAll('button').forEach(x => x.classList.toggle('on', +x.dataset.n <= +b.dataset.n));
+    });
+  });
+  app.querySelectorAll('.simnao').forEach(grupo => {
+    grupo.querySelectorAll('button').forEach(b => b.onclick = () => {
+      comps[grupo.dataset.comp] = b.dataset.v === '1';
+      grupo.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+    });
+  });
+  const beleza = document.getElementById('beleza');
+  beleza.oninput = () => document.getElementById('belezaValor').textContent = beleza.value;
+  document.getElementById('voltar').onclick = telaMatches;
+  document.getElementById('form').onsubmit = async e => {
+    e.preventDefault();
+    if (!notas.notaGeral) { document.getElementById('erro').innerHTML = '<div class="erro">Dá a nota geral em estrelas.</div>'; return; }
+    try {
+      await post('/api/avaliar', { dateId, ...notas, beleza: +beleza.value, comportamentos: comps });
+      alert('Avaliação enviada! A média já aparece no perfil da pessoa.');
+      telaMatches();
+    } catch (err) { document.getElementById('erro').innerHTML = `<div class="erro">${esc(err.message)}</div>`; }
+  };
+}
+
+// ---------- Meu perfil ----------
+async function telaPerfil() {
+  marcarTab('perfil');
+  const { perfil } = await api('/api/eu');
+  eu = perfil;
+  app.innerHTML = '<h1>Meu perfil</h1>' + perfilCard(perfil) + `
+    <div class="card">
+      <b>Plano atual: Grátis</b>
+      <p class="meta">Tudo liberado por hora. A versão paga do AvaliaDate, por Thales Chaves, vem depois.</p>
+    </div>
+    <form id="editar" class="card">
+      <h2>Editar perfil</h2>
+      <label>Nome</label><input name="nome" value="${esc(perfil.nome)}" maxlength="60">
+      <label>Cidade</label><input name="cidade" value="${esc(perfil.cidade || '')}" maxlength="60">
+      <label>Sobre ti</label><textarea name="bio" rows="3" maxlength="500">${esc(perfil.bio || '')}</textarea>
+      <label>Trocar foto</label><input name="foto" type="file" accept="image/*">
+      <button class="btn">Salvar</button>
+    </form>
+    <button class="btn-claro" id="sair">Sair</button>`;
+  document.getElementById('editar').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const foto = f.get('foto');
+    await api('/api/eu', { method: 'PUT', body: JSON.stringify({
+      nome: f.get('nome'), cidade: f.get('cidade'), bio: f.get('bio'),
+      fotoDataUrl: foto && foto.size ? await fotoReduzida(foto) : undefined,
+    })});
+    telaPerfil();
+  };
+  document.getElementById('sair').onclick = async () => { await post('/api/logout', {}); eu = null; telaEntrada('login'); };
+}
+
+// ---------- Início ----------
+function marcarTab(nome) {
+  tabs.hidden = false;
+  tabs.querySelectorAll('button').forEach(b => b.classList.toggle('ativo', b.dataset.tab === nome));
+}
+tabs.querySelectorAll('button').forEach(b => b.onclick = () => {
+  ({ descobrir: telaDescobrir, matches: telaMatches, perfil: telaPerfil })[b.dataset.tab]();
+});
+async function iniciar() {
+  try {
+    const { perfil } = await api('/api/eu');
+    eu = perfil;
+    telaDescobrir();
+  } catch { telaEntrada('cadastro'); }
+}
+iniciar();
