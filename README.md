@@ -1,0 +1,113 @@
+# AvaliaDate, por Thales Chaves
+
+App de relacionamento onde as pessoas se avaliam com estrelas depois do date, igual no Uber.
+
+- Cadastro e login de verdade (senha guardada com hash seguro), só para maiores de 18 anos.
+- Descoberta de perfis, curtir/passar e match quando os dois curtem.
+- Registro de date com o match e avaliação completa: nota geral, carisma, sorriso, bom papo,
+  pontualidade, índice de normalidade e chato (mais estrela = mais chato), barra de beleza
+  de 0 a 100% e sim/não para comportamentos (abriu a porta, chegou no horário, pagou ou
+  dividiu a conta, gentil com quem atendeu, ficou no celular, respeitou meus limites).
+- Perfil com quantos dates a pessoa já deu no app, nota média, barra de beleza com a média,
+  média de cada categoria e histórico de comportamentos ("Abriu a porta — 4 de 5 dates").
+- Denunciar e bloquear perfil. Só avalia quem deu match e registrou date, uma vez por date.
+- Por hora é tudo grátis. A estrutura de planos já existe no código (`PLANS` em `server.js`
+  e o campo `plano` de cada usuário), pronta para a versão paga depois.
+
+## Tecnologia
+
+Node.js puro, **sem nenhuma dependência** para instalar. Os dados ficam num arquivo
+`data/db.json` (criado automaticamente) e as fotos enviadas na pasta `uploads/`.
+Isso roda em praticamente qualquer hospedagem que aceite Node.js 18 ou mais novo.
+
+## Como rodar no teu computador
+
+1. Instala o Node.js (versão 18 ou mais nova) de https://nodejs.org
+2. Na pasta do projeto, roda:
+
+   ```
+   node server.js
+   ```
+
+3. Abre http://localhost:3000 no navegador.
+
+Para mudar a porta: `PORT=8080 node server.js` (no Windows: `set PORT=8080 && node server.js`).
+
+## Como publicar com domínio próprio
+
+Tu precisa de duas coisas: **um domínio** (ex.: `avaliadate.com.br`, comprado num
+registrador como o Registro.br) e **uma hospedagem que rode Node.js**.
+
+Passo a passo genérico (vale para a maioria das hospedagens Node):
+
+1. **Compra o domínio** no Registro.br (para `.com.br`) ou em outro registrador.
+   O domínio é pago por ano e fica no teu nome/CPF ou CNPJ.
+2. **Contrata uma hospedagem com Node.js** (existem opções brasileiras e internacionais;
+   procura por "hospedagem Node.js" ou um servidor VPS pequeno). No começo, o plano
+   mais simples costuma dar conta.
+3. **Envia os arquivos** desta pasta para a hospedagem (pelo painel, FTP ou Git,
+   conforme a hospedagem). Não precisa rodar `npm install`, porque não há dependências.
+4. **Configura o comando de início** como `node server.js` e a versão do Node como 18+.
+5. **Variáveis de ambiente** (no painel da hospedagem):
+   - `PORT` — a maioria das hospedagens define sozinha; se não definir, usa a 3000.
+   - `COOKIE_SECURE=1` — liga quando o site já estiver em HTTPS (recomendado).
+   - `DATA_FILE` — opcional, caminho do arquivo do banco, se quiser guardar fora da pasta do app.
+6. **Aponta o domínio** para a hospedagem (registros DNS que a hospedagem te passa,
+   geralmente um registro A ou CNAME) e espera propagar (pode levar algumas horas).
+7. **Ativa o HTTPS** (certificado SSL). Quase toda hospedagem oferece grátis
+   (Let's Encrypt) com um clique no painel. Com HTTPS ativo, define `COOKIE_SECURE=1`.
+8. **Backup**: copia regularmente o arquivo `data/db.json` e a pasta `uploads/`.
+   É ali que estão usuários, matches, dates e avaliações.
+
+### Custos esperados (genérico)
+
+- **Domínio `.com.br`**: um valor baixo, pago uma vez por ano.
+- **Hospedagem Node**: mensalidade de plano básico no começo; sobe conforme o número
+  de usuários cresce.
+- **HTTPS**: normalmente grátis na hospedagem.
+- Sem custo de licença de software: o código é teu.
+
+Confere os preços atuais nos sites antes de contratar, porque eles mudam.
+
+## Próximos passos para a versão paga
+
+Quando quiser cobrar, o caminho é:
+
+1. Definir o que continua grátis e o que vira pago (ex.: ver quem te avaliou,
+   avaliações ilimitadas, destaque no Descobrir).
+2. Criar conta num meio de pagamento que aceite **Pix e cartão** (ex.: Mercado Pago,
+   PagSeguro, Asaas ou Stripe) e gerar as chaves de API.
+3. Ligar o pagamento no servidor: criar a cobrança, receber a confirmação
+   (webhook) e mudar o campo `plano` do usuário para `premium`.
+4. Mostrar os recursos pagos só para quem tem `plano: "premium"`.
+5. Publicar termos de uso e política de privacidade (LGPD), com regras claras
+   sobre avaliações, denúncias e remoção de perfis.
+
+Nada disso está ativo agora: o app está 100% grátis, sem cobrança.
+
+## Estrutura dos arquivos
+
+```
+avaliadate/
+  server.js        servidor e API (cadastro, login, match, dates, avaliações)
+  public/
+    index.html     página principal
+    style.css      visual
+    app.js         telas e interações
+  data/db.json     banco de dados (criado ao rodar; não vai no Git)
+  uploads/         fotos enviadas pelos usuários
+  package.json
+  README.md
+```
+
+## Segurança (o que já tem)
+
+- Senha guardada com hash `scrypt` + salt (nunca em texto puro).
+- Sessão por cookie `HttpOnly`, com token guardado só como hash no banco.
+- Limite de tentativas de login/cadastro por IP.
+- Só maiores de 18 anos no cadastro.
+- Avaliação só entre match com date registrado, uma por date, ninguém avalia a si mesmo.
+- Denúncia e bloqueio de perfil.
+
+Antes de abrir para muita gente, vale revisar: moderação das denúncias,
+termos de uso, política de privacidade e backup automático do `data/db.json`.
