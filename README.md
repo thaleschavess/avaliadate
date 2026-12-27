@@ -30,6 +30,10 @@ App de relacionamento onde as pessoas se avaliam com estrelas depois do date, ig
   Se a pessoa avaliada não tem pet, a seção fica menor (gosta de animais, topa date
   com pet, alergia). Médias e históricos de pet aparecem no perfil como as outras seções.
 - Denunciar e bloquear perfil. Só avalia quem deu match e registrou date, uma vez por date.
+- App instalável grátis (PWA), sem loja: no Android aparece o botão "Instalar app"
+  na tela inicial; no iPhone, Compartilhar → Adicionar à Tela de Início. Vira ícone
+  na tela do celular e abre em tela cheia. O aviso é dispensável e não aparece para
+  quem já abriu pelo app instalado.
 - Por hora é tudo grátis. A estrutura de planos já existe no código (`PLANS` em `server.js`
   e o campo `plano` de cada usuário), pronta para a versão paga depois.
 
@@ -51,6 +55,21 @@ Isso roda em praticamente qualquer hospedagem que aceite Node.js 18 ou mais novo
 3. Abre http://localhost:3000 no navegador.
 
 Para mudar a porta: `PORT=8080 node server.js` (no Windows: `set PORT=8080 && node server.js`).
+
+## Como instalar no celular (grátis, sem loja)
+
+O AvaliaDate é um app instalável (PWA): a pessoa abre o link do site no celular e
+instala direto, sem Play Store nem App Store e sem custo.
+
+- **Android (Chrome):** abre o site e toca em **Instalar app** no aviso da tela
+  inicial (ou no menu ⋮ do Chrome → **Instalar app** / **Adicionar à tela inicial**).
+- **iPhone (Safari):** abre o site, toca em **Compartilhar** e depois em
+  **Adicionar à Tela de Início**.
+
+O AvaliaDate vira um ícone na tela do celular e abre em tela cheia, igual a um app
+da loja. Para instalar, o site precisa estar em HTTPS (a hospedagem atual já está).
+O service worker guarda só os arquivos da interface (página, visual, ícones) para
+abrir rápido; respostas da API e dados de usuário nunca são guardados em cache.
 
 ## Como publicar com domínio próprio
 
@@ -113,6 +132,9 @@ avaliadate/
     index.html     página principal
     style.css      visual
     app.js         telas e interações
+    manifest.webmanifest  dados do app instalável (nome, cores, ícones)
+    sw.js          service worker (cache só da interface, nunca da API)
+    icon-192.png / icon-512.png  ícones do app (estrela dourada em fundo escuro)
   data/db.json     banco de dados (criado ao rodar; não vai no Git)
   uploads/         fotos enviadas pelos usuários
   package.json

@@ -377,10 +377,15 @@ function savePhoto(dataUrl) {
 }
 
 // ---------- Arquivos estáticos ----------
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json; charset=utf-8' };
 function serveStatic(res, file) {
   if (!fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); return res.end('Não encontrado'); }
-  res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff' });
+  const headers = { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff' };
+  // Service worker e página inicial sempre frescos, para atualização do app
+  // (PWA) chegar sem prender ninguém em versão velha.
+  const nome = path.basename(file);
+  if (nome === 'sw.js' || nome === 'index.html' || nome === 'manifest.webmanifest') headers['Cache-Control'] = 'no-cache';
+  res.writeHead(200, headers);
   fs.createReadStream(file).pipe(res);
 }
 
