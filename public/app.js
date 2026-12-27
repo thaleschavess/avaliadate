@@ -3,8 +3,32 @@ const app = document.getElementById('app');
 const tabs = document.getElementById('tabs');
 let eu = null;
 
-const CATS = [['carisma','Carisma'],['sorriso','Sorriso'],['bomPapo','Bom papo'],['pontualidade','Pontualidade'],['normalidade','Índice de normalidade'],['chato','Chato']];
-const COMPS = [['abriuPorta','Abriu a porta'],['chegouNoHorario','Chegou no horário'],['pagouOuDividiu','Pagou ou dividiu a conta'],['gentilComAtendimento','Gentil com quem atendeu'],['ficouNoCelular','Ficou no celular'],['respeitouLimites','Respeitou meus limites']];
+// Avaliação completa em seções. estrelas: [campo, rótulo]; simnao: [campo, rótulo].
+// Só a nota geral é obrigatória; o resto pode pular o que não se aplica.
+const SECOES = [
+  { titulo: 'Aparência e primeira impressão', beleza: true,
+    estrelas: [['estilo','Estilo e roupa'],['higieneCheiro','Higiene e cheiro'],['sorriso','Sorriso'],['energiaPresenca','Energia e presença']],
+    simnao: [['igualFoto','É igual à foto']] },
+  { titulo: 'Conversa e conexão',
+    estrelas: [['bomPapo','Bom papo'],['carisma','Carisma'],['humor','Humor'],['sabeEscutar','Sabe escutar'],['inteligencia','Inteligência e assuntos'],['quimica','Química'],['conversaFluiu','Conversa fluiu'],['normalidade','Índice de normalidade'],['chato','Chato (mais estrela = mais chato)']],
+    simnao: [['falouSoDeSi','Falou só de si'],['falouMalDoEx','Falou mal do ex']] },
+  { titulo: 'Comportamento e respeito',
+    estrelas: [['pontualidade','Pontualidade'],['gentileza','Gentileza'],['segurancaConforto','Me fez sentir seguro(a) e confortável'],['educacaoMesa','Educação à mesa']],
+    simnao: [['abriuPorta','Abriu a porta'],['respeitouLimites','Respeitou meus limites'],['ficouNoCelular','Ficou no celular'],['gentilComAtendimento','Gentil com quem atendeu'],['insistiu','Insistiu ou forçou algo'],['ciume','Teve ciúme no date']] },
+  { titulo: 'O date em si',
+    estrelas: [['escolhaLugar','Escolha do lugar'],['criatividade','Criatividade do programa'],['duracao','Duração do date'],['vontadeRepetir','Vontade de repetir'],['recomendaria','Recomendaria pra um amigo(a)']],
+    simnao: [['chegouNoHorario','Chegou no horário'],['pagouOuDividiu','Pagou ou dividiu a conta'],['dariaOutroDate','Daria outro date']] },
+  { titulo: 'Antes e depois',
+    estrelas: [['comunicacaoAntes','Comunicação antes do date'],['respondeuDepois','Respondeu depois']],
+    simnao: [['confirmouEncontro','Confirmou o encontro'],['mandouMensagemDepois','Mandou mensagem depois do date'],['cancelouRemarcou','Cancelou ou remarcou em cima da hora']] },
+  { titulo: 'Pet 🐾', pet: true,
+    estrelas: [['gostaAnimais','Gosta de animais'],['trataPet','Como trata o pet (carinho e cuidado)']],
+    simnao: [['petParticipou','O pet participou do date'],['petBonzinho','O pet é bonzinho e tranquilo'],['falouDoPet','Falou do pet o date inteiro'],['topaDateComPet','Topa date com pet junto'],['alergiaPet','Tem alergia a pet']],
+    semPetEstrelas: ['gostaAnimais'], semPetSimnao: ['topaDateComPet','alergiaPet'] },
+  { titulo: 'Sinais de alerta', alerta: true,
+    estrelas: [],
+    simnao: [['bebeuDemais','Bebeu demais'],['atrasouMuito','Atrasou muito'],['foiGrosso','Foi grosso(a)'],['mentiu','Mentiu em algo'],['pressaIrEmbora','Tava com pressa pra ir embora'],['sumiuDepois','Sumiu depois']] },
+];
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path, opts = {}) {
@@ -22,29 +46,75 @@ function estrelas(nota) {
 }
 function statsHtml(p) {
   const s = p.stats;
-  const cats = CATS.map(([k, nome]) => `<div>${nome} <b>${s.categorias[k] == null ? '—' : s.categorias[k].toFixed(1).replace('.', ',') + ' ★'}</b></div>`).join('');
-  const comps = s.avaliacoesCount ? COMPS.map(([k, nome]) => {
-    const c = s.comportamentos[k];
-    return `<div>${nome} — ${c.sim} de ${c.total} ${c.total === 1 ? 'date' : 'dates'}</div>`;
-  }).join('') : '';
+  // Médias e históricos agrupados por seção, só com o que já foi respondido.
+  // Sinais de alerta só aparecem quando aconteceram alguma vez.
+  const secoes = SECOES.map(sec => {
+    const cats = sec.estrelas
+      .filter(([k]) => s.categorias[k] != null)
+      .map(([k, nome]) => `<div>${nome} <b>${s.categorias[k].toFixed(1).replace('.', ',')} ★</b></div>`).join('');
+    const comps = sec.simnao
+      .filter(([k]) => s.comportamentos[k] && s.comportamentos[k].total > 0 && (!sec.alerta || s.comportamentos[k].sim > 0))
+      .map(([k, nome]) => {
+        const c = s.comportamentos[k];
+        return `<div>${nome} — ${c.sim} de ${c.total} ${c.total === 1 ? 'date' : 'dates'}</div>`;
+      }).join('');
+    if (!cats && !comps) return '';
+    return `<details class="secao-perfil"><summary>${sec.titulo}</summary>
+      ${cats ? `<div class="cats">${cats}</div>` : ''}
+      ${comps ? `<div class="comp">${comps}</div>` : ''}</details>`;
+  }).join('');
   return `
     <div class="nota">${estrelas(s.notaMedia)} <span style="color:var(--muted);font-weight:600">· ${s.datesCount} ${s.datesCount === 1 ? 'date' : 'dates'} no app</span></div>
     <div class="rotulo"><span>Beleza</span><span>${s.belezaMedia == null ? 'sem média ainda' : s.belezaMedia + '%'}</span></div>
     <div class="barra"><i style="width:${s.belezaMedia || 0}%"></i></div>
-    <div class="cats">${cats}</div>
-    ${comps ? `<div class="comp"><b>Nos dates:</b>${comps}</div>` : ''}`;
+    ${secoes}`;
 }
 function fotoHtml(p) {
   return p.foto
     ? `<img class="foto" src="${esc(p.foto)}" alt="Foto de ${esc(p.nome)}">`
     : `<div class="foto sem-foto">${esc((p.nome || '?')[0].toUpperCase())}</div>`;
 }
+const PET_ROTULO = { cachorro: ['🐶','um cachorro'], gato: ['🐱','um gato'], outro: ['🐾','um pet'] };
+function petHtml(p) {
+  if (!p.pet || !p.pet.tem) return '';
+  const [icone, rotulo] = PET_ROTULO[p.pet.tipo] || PET_ROTULO.outro;
+  return `<div class="pet">${icone} Tem ${rotulo}: <b>${esc(p.pet.nome)}</b>${p.pet.frase ? ` — ${esc(p.pet.frase)}` : ''}</div>`;
+}
 function perfilCard(p, botoes = '') {
   return `<div class="card">${fotoHtml(p)}
     <div class="nome">${esc(p.nome)}, ${p.idade}</div>
     <div class="meta">${esc(p.cidade || '')}</div>
     ${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ''}
+    ${petHtml(p)}
     ${statsHtml(p)}${botoes}</div>`;
+}
+// Campos de pet dos formulários (cadastro e editar perfil).
+function petCamposHtml(pet) {
+  const tem = !!(pet && pet.tem);
+  return `
+    <label>Tem pet?</label>
+    <select name="petTem" id="petTem">
+      <option value="0" ${tem ? '' : 'selected'}>Não tenho pet</option>
+      <option value="1" ${tem ? 'selected' : ''}>Tenho pet 🐾</option>
+    </select>
+    <div id="petDetalhes" ${tem ? '' : 'hidden'}>
+      <label>Tipo do pet</label>
+      <select name="petTipo">
+        <option value="cachorro" ${tem && pet.tipo === 'cachorro' ? 'selected' : ''}>Cachorro 🐶</option>
+        <option value="gato" ${tem && pet.tipo === 'gato' ? 'selected' : ''}>Gato 🐱</option>
+        <option value="outro" ${tem && pet.tipo === 'outro' ? 'selected' : ''}>Outro 🐾</option>
+      </select>
+      <label>Nome do pet</label><input name="petNome" maxlength="40" value="${tem ? esc(pet.nome) : ''}" placeholder="Ex.: Rex">
+      <label>Uma frase sobre ele (opcional)</label><input name="petFrase" maxlength="120" value="${tem ? esc(pet.frase || '') : ''}" placeholder="Ex.: Ama parque e odeia banho">
+    </div>`;
+}
+function ligarPetCampos() {
+  const sel = document.getElementById('petTem');
+  if (sel) sel.onchange = () => { document.getElementById('petDetalhes').hidden = sel.value !== '1'; };
+}
+function lerPet(f) {
+  if (f.get('petTem') !== '1') return { tem: false };
+  return { tem: true, tipo: f.get('petTipo'), nome: (f.get('petNome') || '').trim(), frase: (f.get('petFrase') || '').trim() };
 }
 
 // ---------- Telas de entrada ----------
@@ -53,7 +123,7 @@ function telaEntrada(modo = 'cadastro', erro = '') {
   const cadastro = modo === 'cadastro';
   app.innerHTML = `
     <h1>O date acabou.<br>Agora avalia. ⭐</h1>
-    <p class="sub">No <b>AvaliaDate</b>, por Thales Chaves, as pessoas se avaliam com estrelas depois do encontro, igual no Uber: carisma, sorriso, bom papo, abriu a porta ou não abriu, barra de beleza e muito mais. Por hora é tudo grátis.</p>
+    <p class="sub">No <b>AvaliaDate</b>, por Thales Chaves, as pessoas se avaliam com estrelas depois do encontro, igual no Uber: aparência, conversa, comportamento, o date em si, antes e depois, o pet da pessoa e até sinais de alerta. Por hora é tudo grátis.</p>
     ${erro ? `<div class="erro">${esc(erro)}</div>` : ''}
     <form id="form" class="card">
       ${cadastro ? `
@@ -62,6 +132,7 @@ function telaEntrada(modo = 'cadastro', erro = '') {
         <label>Cidade</label><input name="cidade" maxlength="60">
         <label>Sobre ti</label><textarea name="bio" rows="3" maxlength="500" placeholder="Conta um pouco de ti..."></textarea>
         <label>Foto (opcional)</label><input name="foto" type="file" accept="image/*">
+        ${petCamposHtml(null)}
       ` : ''}
       <label>E-mail</label><input name="email" type="email" required autocomplete="email">
       <label>Senha</label><input name="senha" type="password" required minlength="6" autocomplete="${cadastro ? 'new-password' : 'current-password'}">
@@ -69,6 +140,7 @@ function telaEntrada(modo = 'cadastro', erro = '') {
     </form>
     <p style="text-align:center">${cadastro ? 'Já tem perfil?' : 'Ainda não tem perfil?'}
       <button class="link" id="trocar">${cadastro ? 'Entrar' : 'Criar perfil'}</button></p>`;
+  ligarPetCampos();
   document.getElementById('trocar').onclick = () => telaEntrada(cadastro ? 'login' : 'cadastro');
   document.getElementById('form').onsubmit = async e => {
     e.preventDefault();
@@ -77,7 +149,7 @@ function telaEntrada(modo = 'cadastro', erro = '') {
       if (cadastro) {
         const foto = f.get('foto');
         const fotoDataUrl = foto && foto.size ? await fotoReduzida(foto) : null;
-        await post('/api/cadastro', { nome: f.get('nome'), idade: f.get('idade'), cidade: f.get('cidade'), bio: f.get('bio'), email: f.get('email'), senha: f.get('senha'), fotoDataUrl });
+        await post('/api/cadastro', { nome: f.get('nome'), idade: f.get('idade'), cidade: f.get('cidade'), bio: f.get('bio'), email: f.get('email'), senha: f.get('senha'), fotoDataUrl, pet: lerPet(f) });
       } else {
         await post('/api/login', { email: f.get('email'), senha: f.get('senha') });
       }
@@ -147,10 +219,11 @@ async function telaMatches() {
       <div class="match-linha">
         ${m.perfil.foto ? `<img class="match-foto" src="${esc(m.perfil.foto)}" alt="">` : `<div class="match-foto sem-foto" style="font-size:28px">${esc(m.perfil.nome[0].toUpperCase())}</div>`}
         <div><div style="font-weight:800;font-size:19px">${esc(m.perfil.nome)}, ${m.perfil.idade}</div>
-        <div class="meta">${estrelas(m.perfil.stats.notaMedia)} · ${m.perfil.stats.datesCount} dates no app</div></div>
+        <div class="meta">${estrelas(m.perfil.stats.notaMedia)} · ${m.perfil.stats.datesCount} dates no app</div>
+        ${petHtml(m.perfil)}</div>
       </div>
       ${m.dates.map(d => `<p style="margin-top:12px">📅 Date em ${esc(d.quando)} —
-        ${d.euAvaliei ? '<b>tu já avaliou ✓</b>' : `<button class="link" data-avaliar="${d.id}" data-nome="${esc(m.perfil.nome)}">Avaliar esse date ⭐</button>`}
+        ${d.euAvaliei ? '<b>tu já avaliou ✓</b>' : `<button class="link" data-avaliar="${d.id}" data-nome="${esc(m.perfil.nome)}" data-tem-pet="${m.perfil.pet && m.perfil.pet.tem ? 1 : 0}">Avaliar esse date ⭐</button>`}
         ${d.outroAvaliou ? '· a pessoa já te avaliou' : ''}</p>`).join('')}
       <button class="btn-claro" data-date="${m.perfil.id}">Registrar um date com ${esc(m.perfil.nome.split(' ')[0])}</button>
       <div style="text-align:center"><button class="mini" data-bloquear="${m.perfil.id}">Bloquear</button></div>
@@ -163,52 +236,69 @@ async function telaMatches() {
     await post('/api/bloquear', { paraId: b.dataset.bloquear });
     telaMatches();
   });
-  app.querySelectorAll('[data-avaliar]').forEach(b => b.onclick = () => telaAvaliar(b.dataset.avaliar, b.dataset.nome));
+  app.querySelectorAll('[data-avaliar]').forEach(b => b.onclick = () => telaAvaliar(b.dataset.avaliar, b.dataset.nome, b.dataset.temPet === '1'));
 }
 
-function telaAvaliar(dateId, nome) {
+function telaAvaliar(dateId, nome, temPet) {
   const notas = { notaGeral: 0 };
-  CATS.forEach(([k]) => notas[k] = 0);
   const comps = {};
+  let belezaMexida = false;
   const linhaEstrelas = (campo, rotulo) => `
     <div class="linha"><span>${rotulo}</span>
-      <span class="stars" data-campo="${campo}">${[1,2,3,4,5].map(n => `<button type="button" data-n="${n}">★</button>`).join('')}</span></div>`;
+      <span class="stars" data-campo="${campo}">${[1,2,3,4,5].map(n => `<button type="button" data-n="${n}" aria-label="${n} estrelas">★</button>`).join('')}</span></div>`;
+  const linhaSimNao = (campo, rotulo) => `
+    <div class="linha"><span>${rotulo}?</span>
+      <span class="simnao" data-comp="${campo}"><button type="button" data-v="1">Sim</button><button type="button" data-v="0">Não</button></span></div>`;
   app.innerHTML = `
     <h1>Como foi o date com ${esc(nome)}?</h1>
-    <p class="sub">Avalia com sinceridade, igual no Uber. A média aparece no perfil da pessoa.</p>
+    <p class="sub">Avalia com sinceridade, igual no Uber. Só a nota geral é obrigatória: pula o que não se aplica. As médias aparecem no perfil da pessoa.</p>
     <form id="form" class="card avaliar">
       ${linhaEstrelas('notaGeral', '<b>Nota geral</b>')}
-      ${CATS.map(([k, r]) => linhaEstrelas(k, r + (k === 'chato' ? ' (mais estrela = mais chato)' : ''))).join('')}
-      <label>Beleza: <span id="belezaValor">50</span>%</label>
-      <input type="range" id="beleza" min="0" max="100" value="50">
-      <h2>No date, a pessoa...</h2>
-      ${COMPS.map(([k, r]) => `
-        <div class="linha"><span>${r}?</span>
-          <span class="simnao" data-comp="${k}"><button type="button" data-v="1">Sim</button><button type="button" data-v="0">Não</button></span></div>`).join('')}
+      ${SECOES.map((sec, i) => {
+        // Se a pessoa não tem pet, a seção Pet fica menor: só o que ainda faz sentido.
+        const estrelasSec = sec.pet && !temPet ? sec.estrelas.filter(([k]) => sec.semPetEstrelas.includes(k)) : sec.estrelas;
+        const simnaoSec = sec.pet && !temPet ? sec.simnao.filter(([k]) => sec.semPetSimnao.includes(k)) : sec.simnao;
+        return `
+        <details class="secao" ${i < 2 ? 'open' : ''}>
+          <summary>${sec.titulo}</summary>
+          ${sec.pet && !temPet ? '<p class="meta">A pessoa não tem pet, então só o básico aqui.</p>' : ''}
+          ${sec.beleza ? `<label>Beleza: <span id="belezaValor">50</span>%</label>
+            <input type="range" id="beleza" min="0" max="100" value="50">` : ''}
+          ${estrelasSec.map(([k, r]) => linhaEstrelas(k, r)).join('')}
+          ${simnaoSec.map(([k, r]) => linhaSimNao(k, r)).join('')}
+        </details>`;
+      }).join('')}
       <div id="erro"></div>
       <button class="btn">Enviar avaliação</button>
       <button type="button" class="btn-claro" id="voltar">Voltar</button>
     </form>`;
   app.querySelectorAll('.stars').forEach(grupo => {
     grupo.querySelectorAll('button').forEach(b => b.onclick = () => {
-      notas[grupo.dataset.campo] = +b.dataset.n;
-      grupo.querySelectorAll('button').forEach(x => x.classList.toggle('on', +x.dataset.n <= +b.dataset.n));
+      // Tocar de novo na mesma estrela limpa (item opcional pulado).
+      const novo = notas[grupo.dataset.campo] === +b.dataset.n && grupo.dataset.campo !== 'notaGeral' ? 0 : +b.dataset.n;
+      notas[grupo.dataset.campo] = novo;
+      grupo.querySelectorAll('button').forEach(x => x.classList.toggle('on', +x.dataset.n <= novo));
     });
   });
   app.querySelectorAll('.simnao').forEach(grupo => {
     grupo.querySelectorAll('button').forEach(b => b.onclick = () => {
-      comps[grupo.dataset.comp] = b.dataset.v === '1';
-      grupo.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+      const valor = b.dataset.v === '1';
+      if (comps[grupo.dataset.comp] === valor) delete comps[grupo.dataset.comp];
+      else comps[grupo.dataset.comp] = valor;
+      grupo.querySelectorAll('button').forEach(x => x.classList.toggle('on', comps[grupo.dataset.comp] === (x.dataset.v === '1')));
     });
   });
   const beleza = document.getElementById('beleza');
-  beleza.oninput = () => document.getElementById('belezaValor').textContent = beleza.value;
+  beleza.oninput = () => { belezaMexida = true; document.getElementById('belezaValor').textContent = beleza.value; };
   document.getElementById('voltar').onclick = telaMatches;
   document.getElementById('form').onsubmit = async e => {
     e.preventDefault();
     if (!notas.notaGeral) { document.getElementById('erro').innerHTML = '<div class="erro">Dá a nota geral em estrelas.</div>'; return; }
     try {
-      await post('/api/avaliar', { dateId, ...notas, beleza: +beleza.value, comportamentos: comps });
+      const corpo = { dateId, notaGeral: notas.notaGeral, comportamentos: comps };
+      for (const [k, v] of Object.entries(notas)) if (k !== 'notaGeral' && v) corpo[k] = v;
+      if (belezaMexida) corpo.beleza = +beleza.value;
+      await post('/api/avaliar', corpo);
       alert('Avaliação enviada! A média já aparece no perfil da pessoa.');
       telaMatches();
     } catch (err) { document.getElementById('erro').innerHTML = `<div class="erro">${esc(err.message)}</div>`; }
@@ -231,15 +321,17 @@ async function telaPerfil() {
       <label>Cidade</label><input name="cidade" value="${esc(perfil.cidade || '')}" maxlength="60">
       <label>Sobre ti</label><textarea name="bio" rows="3" maxlength="500">${esc(perfil.bio || '')}</textarea>
       <label>Trocar foto</label><input name="foto" type="file" accept="image/*">
+      ${petCamposHtml(perfil.pet)}
       <button class="btn">Salvar</button>
     </form>
     <button class="btn-claro" id="sair">Sair</button>`;
+  ligarPetCampos();
   document.getElementById('editar').onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
     const foto = f.get('foto');
     await api('/api/eu', { method: 'PUT', body: JSON.stringify({
-      nome: f.get('nome'), cidade: f.get('cidade'), bio: f.get('bio'),
+      nome: f.get('nome'), cidade: f.get('cidade'), bio: f.get('bio'), pet: lerPet(f),
       fotoDataUrl: foto && foto.size ? await fotoReduzida(foto) : undefined,
     })});
     telaPerfil();
