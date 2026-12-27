@@ -364,3 +364,50 @@ async function iniciar() {
   } catch { telaEntrada('cadastro'); }
 }
 iniciar();
+
+// ---------- App instalável (PWA) ----------
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}
+(function avisoInstalar() {
+  const caixa = document.getElementById('instalar');
+  if (!caixa) return;
+  const jaInstalado = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  if (jaInstalado) return; // já abriu pelo app instalado: sem aviso
+  try { if (localStorage.getItem('avaliadate-instalar-dispensado')) return; } catch {}
+  const dispensar = () => {
+    caixa.hidden = true;
+    try { localStorage.setItem('avaliadate-instalar-dispensado', '1'); } catch {}
+  };
+  const mostrar = (texto, comBotao) => {
+    caixa.innerHTML = `<div class="instalar-caixa">
+      <img src="/icon-192.png" alt="">
+      <p>${texto}</p>
+      ${comBotao ? '<button class="btn-instalar" id="btn-instalar">Instalar app</button>' : ''}
+      <button class="fechar" id="fechar-instalar" aria-label="Fechar aviso">✕</button>
+    </div>`;
+    caixa.hidden = false;
+    document.getElementById('fechar-instalar').onclick = dispensar;
+  };
+  // Android/Chrome: o navegador oferece a instalação; aí aparece o botão.
+  let convite = null;
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    convite = e;
+    mostrar('Instala o <b>AvaliaDate</b> no teu celular, grátis e sem loja.', true);
+    document.getElementById('btn-instalar').onclick = async () => {
+      caixa.hidden = true;
+      convite.prompt();
+      const escolha = await convite.userChoice.catch(() => null);
+      if (!escolha || escolha.outcome !== 'accepted') dispensar();
+      convite = null;
+    };
+  });
+  window.addEventListener('appinstalled', () => { caixa.hidden = true; });
+  // iPhone/iPad (Safari não oferece botão): instrução curta do caminho manual.
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const safari = /safari/i.test(navigator.userAgent) && !/crios|fxios|edgios/i.test(navigator.userAgent);
+  if (ios && safari) {
+    mostrar('Pra instalar o <b>AvaliaDate</b> no teu iPhone: toque em <b>Compartilhar</b> e depois em <b>Adicionar à Tela de Início</b>.', false);
+  }
+})();
