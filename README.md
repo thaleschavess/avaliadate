@@ -39,9 +39,16 @@ App de relacionamento onde as pessoas se avaliam com estrelas depois do date, ig
 
 ## Tecnologia
 
-Node.js puro, **sem nenhuma dependência** para instalar. Os dados ficam num arquivo
-`data/db.json` (criado automaticamente) e as fotos enviadas na pasta `uploads/`.
-Isso roda em praticamente qualquer hospedagem que aceite Node.js 18 ou mais novo.
+Node.js puro, **sem nenhuma dependência** para instalar. Isso roda em praticamente
+qualquer hospedagem que aceite Node.js 18 ou mais novo.
+
+**Onde ficam os dados (importante):** em hospedagem com disco temporário — como o
+plano grátis do Render — qualquer arquivo local some a cada atualização ou reinício,
+e as contas somem junto. Por isso, com as variáveis do Upstash configuradas (abaixo),
+o banco inteiro (usuários, sessões, matches, dates, avaliações, bloqueios e denúncias,
+incluindo as fotos enviadas, guardadas dentro do banco) fica numa chave do
+**Upstash Redis** (plano grátis) e sobrevive a reinícios. Sem essas variáveis, o app
+usa o arquivo local `data/db.json`, que serve para rodar/testar no teu computador.
 
 ## Como rodar no teu computador
 
@@ -89,13 +96,23 @@ Passo a passo genérico (vale para a maioria das hospedagens Node):
 5. **Variáveis de ambiente** (no painel da hospedagem):
    - `PORT` — a maioria das hospedagens define sozinha; se não definir, usa a 3000.
    - `COOKIE_SECURE=1` — liga quando o site já estiver em HTTPS (recomendado).
-   - `DATA_FILE` — opcional, caminho do arquivo do banco, se quiser guardar fora da pasta do app.
+   - `DATA_FILE` — opcional, caminho do arquivo do banco local, se quiser guardar fora da pasta do app.
+   - `UPSTASH_REDIS_REST_URL` e `UPSTASH_REDIS_REST_TOKEN` — **obrigatórias em
+     hospedagem com disco temporário** (ex.: Render grátis), para as contas não
+     sumirem a cada atualização/reinício. Como criar grátis: entra em
+     https://upstash.com, cria uma conta, cria um banco **Redis** no plano grátis
+     (qualquer região perto do Brasil), abre a página do banco e copia a
+     **REST URL** e o **REST TOKEN** da seção REST API. Cola os dois nas variáveis
+     de ambiente da hospedagem (no Render: serviço → Environment) e faz um novo
+     deploy. Nunca coloca o token no código nem no Git — só nas variáveis de ambiente.
+     Opcional: `AVALIADATE_DB_KEY` muda o nome da chave do banco (padrão `avaliadate:db`).
 6. **Aponta o domínio** para a hospedagem (registros DNS que a hospedagem te passa,
    geralmente um registro A ou CNAME) e espera propagar (pode levar algumas horas).
 7. **Ativa o HTTPS** (certificado SSL). Quase toda hospedagem oferece grátis
    (Let's Encrypt) com um clique no painel. Com HTTPS ativo, define `COOKIE_SECURE=1`.
-8. **Backup**: copia regularmente o arquivo `data/db.json` e a pasta `uploads/`.
-   É ali que estão usuários, matches, dates e avaliações.
+8. **Backup**: com o Upstash configurado, os dados vivem lá (usuários, matches, dates,
+   avaliações e fotos); vale exportar/copiar a chave `avaliadate:db` de tempos em tempos.
+   Sem Upstash, copia regularmente o arquivo `data/db.json`.
 
 ### Custos esperados (genérico)
 
@@ -135,8 +152,8 @@ avaliadate/
     manifest.webmanifest  dados do app instalável (nome, cores, ícones)
     sw.js          service worker (cache só da interface, nunca da API)
     icon-192.png / icon-512.png  ícones do app (estrela dourada em fundo escuro)
-  data/db.json     banco de dados (criado ao rodar; não vai no Git)
-  uploads/         fotos enviadas pelos usuários
+  data/db.json     banco local (criado ao rodar sem Upstash; não vai no Git)
+  uploads/         fotos antigas em arquivo (novas ficam dentro do banco)
   package.json
   README.md
 ```
@@ -151,4 +168,8 @@ avaliadate/
 - Denúncia e bloqueio de perfil.
 
 Antes de abrir para muita gente, vale revisar: moderação das denúncias,
-termos de uso, política de privacidade e backup automático do `data/db.json`.
+termos de uso, política de privacidade e backup do banco (chave `avaliadate:db` no
+Upstash, ou `data/db.json` no modo local). Se o Upstash estiver configurado mas
+inacessível na subida, o app entra no ar em modo degradado e **não grava por cima**
+do banco remoto até conseguir relê-lo — assim uma falha de leitura nunca apaga as
+contas existentes; ele tenta reler sozinho em segundo plano.

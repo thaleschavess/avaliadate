@@ -8,3 +8,10 @@ services:
     envVars:
       - key: COOKIE_SECURE
         value: "1"
+      # Persistência externa: sem isso as contas somem a cada atualização,
+      # porque o disco do plano grátis é temporário. Criar um Redis grátis
+      # em upstash.com e colar REST URL e REST TOKEN no painel do Render.
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false

@@ -1,6 +1,10 @@
 // AvaliaDate, por Thales Chaves
 // App de relacionamento onde as pessoas se avaliam depois do date.
-// Node.js puro, sem dependências. Banco em arquivo JSON (data/db.json).
+// Node.js puro, sem dependências. Banco: Upstash Redis (REST) quando as
+// variáveis UPSTASH_REDIS_REST_URL/UPSTASH_REDIS_REST_TOKEN estão definidas
+// (necessário em hospedagem com disco temporário, ex.: Render grátis, onde
+// data/db.json some a cada atualização/reinício); sem elas, arquivo local
+// data/db.json (desenvolvimento/teste).
 'use strict';
 const http = require('http');
 const fs = require('fs');
@@ -23,19 +27,182 @@ const PLANS = {
 fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
 fs.mkdirSync(UPLOADS, { recursive: true });
 
-// ---------- Banco (JSON persistente, escrita atômica) ----------
-let db = { users: [], swipes: [], dates: [], ratings: [], blocks: [], reports: [], sessions: [] };
-if (fs.existsSync(DATA_FILE)) {
-  try { db = Object.assign(db, JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'))); } catch (e) { console.error('db.json inválido, começando vazio', e); }
+// ---------- Banco ----------
+// O banco inteiro (users, sessions, swipes, dates, ratings, blocks, reports)
+// vive num único objeto JSON. Com Upstash configurado, ele fica numa chave
+// do Redis ("avaliadate:db") e sobrevive a reinícios/atualizações da
+// hospedagem; sem Upstash, fica no arquivo local data/db.json.
+const UPSTASH_URL = String(process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
+const UPSTASH_TOKEN = String(process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+const UPSTASH_KEY = String(process.env.AVALIADATE_DB_KEY || 'avaliadate:db').trim() || 'avaliadate:db';
+const USE_UPSTASH = !!(UPSTASH_URL && UPSTASH_TOKEN);
+if ((UPSTASH_URL && !UPSTASH_TOKEN) || (!UPSTASH_URL && UPSTASH_TOKEN)) {
+  console.error('Upstash mal configurado: defina UPSTASH_REDIS_REST_URL e UPSTASH_REDIS_REST_TOKEN juntos. Usando banco local por enquanto.');
 }
+const emptyDb = () => ({ users: [], swipes: [], dates: [], ratings: [], blocks: [], reports: [], sessions: [] });
+let db = emptyDb();
+function normalizeDb(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('banco remoto em formato inválido');
+  const out = emptyDb();
+  for (const k of Object.keys(out)) {
+    if (raw[k] === undefined) continue;
+    if (!Array.isArray(raw[k])) throw new Error(`banco remoto inválido: ${k} não é lista`);
+    out[k] = raw[k];
+  }
+  return out;
+}
+function loadLocalDb() {
+  if (!fs.existsSync(DATA_FILE)) return null;
+  try { return normalizeDb(JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'))); }
+  catch (e) { console.error('db.json inválido, começando vazio', e); return null; }
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function upstash(commandPath, options = {}) {
+  const res = await fetch(`${UPSTASH_URL}/${commandPath}`, {
+    ...options,
+    headers: { Authorization: `Bearer ${UPSTASH_TOKEN}`, ...(options.headers || {}) },
+    signal: AbortSignal.timeout(8000),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body || body.error) {
+    throw new Error(`Upstash respondeu ${res.status}${body && body.error ? ': ' + body.error : ''}`);
+  }
+  return body.result;
+}
+// Lê o banco remoto. Retorna null se a chave ainda não existe (primeiro uso).
+async function loadRemoteDb() {
+  const result = await upstash(`get/${encodeURIComponent(UPSTASH_KEY)}`);
+  if (result === null || result === undefined) return null;
+  return normalizeDb(typeof result === 'string' ? JSON.parse(result) : result);
+}
+
+// Estado da persistência remota. Se a leitura inicial falhar, o app sobe em
+// modo degradado e NÃO grava por cima do banco remoto (para nunca trocar as
+// contas reais por um banco vazio); ele tenta reler em segundo plano e só
+// volta a gravar depois de uma leitura bem-sucedida.
+let remoteReady = !USE_UPSTASH;
+let mutatedWhileDegraded = false;
 let saveTimer = null;
+let saveDirty = false;
+let saveInFlight = null;
+let retryTimer = null;
+
 function save() {
+  if (!USE_UPSTASH) {
+    // Escrita local imediata e atômica: nada se perde se o processo encerrar
+    // logo depois de uma alteração.
+    try {
+      const tmp = DATA_FILE + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+      fs.renameSync(tmp, DATA_FILE);
+    } catch (e) { console.error('Falha ao salvar db.json', e); }
+    return;
+  }
+  saveDirty = true;
+  if (!remoteReady) { mutatedWhileDegraded = true; return; } // não sobrescreve sem ter lido
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    const tmp = DATA_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
-    fs.renameSync(tmp, DATA_FILE);
-  }, 50);
+  saveTimer = setTimeout(flushRemoteSave, 50); // debounce: junta gravações seguidas
+}
+// Escrita serializada: uma por vez, sempre a versão completa mais recente.
+// Se algo mudar durante a gravação, grava de novo ao terminar.
+function flushRemoteSave() {
+  retryTimer = null;
+  if (saveInFlight || !saveDirty || !remoteReady) return saveInFlight;
+  saveDirty = false;
+  const snapshot = JSON.stringify(db);
+  saveInFlight = (async () => {
+    let lastError = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await upstash(`set/${encodeURIComponent(UPSTASH_KEY)}`, { method: 'POST', body: snapshot });
+        lastError = null;
+        break;
+      } catch (e) {
+        lastError = e;
+        if (attempt < 3) await sleep(attempt * 600);
+      }
+    }
+    if (lastError) {
+      console.error('Falha ao salvar no Upstash (tentando de novo em 10s):', lastError.message);
+      saveDirty = true;
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(flushRemoteSave, 10000);
+    }
+  })().finally(() => {
+    saveInFlight = null;
+    if (saveDirty && remoteReady && !retryTimer) flushRemoteSave();
+    else if (saveDirty && remoteReady) { /* retry já agendado */ }
+  });
+  return saveInFlight;
+}
+// Mescla o que foi criado em modo degradado com o banco remoto relido,
+// sem duplicar (por id/tokenHash/chaves compostas). Em conflito de e-mail,
+// o cadastro remoto (original) vence.
+function mergeDb(remote, local) {
+  const byKey = (rem, loc, keyFn) => {
+    const seen = new Set(rem.map(keyFn));
+    return rem.concat(loc.filter(x => !seen.has(keyFn(x))));
+  };
+  const remoteEmails = new Set(remote.users.map(u => u.email));
+  return {
+    users: remote.users.concat(local.users.filter(u => !remoteEmails.has(u.email) && !remote.users.some(r => r.id === u.id))),
+    sessions: byKey(remote.sessions, local.sessions, s => s.tokenHash),
+    swipes: byKey(remote.swipes, local.swipes, s => `${s.deId}>${s.paraId}`),
+    dates: byKey(remote.dates, local.dates, d => d.id),
+    ratings: byKey(remote.ratings, local.ratings, r => r.id),
+    blocks: byKey(remote.blocks, local.blocks, b => `${b.deId}>${b.paraId}`),
+    reports: byKey(remote.reports, local.reports, r => r.id),
+  };
+}
+async function initDb() {
+  if (!USE_UPSTASH) {
+    db = loadLocalDb() || emptyDb();
+    console.log('Banco local (data/db.json). Para persistência em hospedagem com disco temporário, configure o Upstash.');
+    return;
+  }
+  let lastError = null;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    try {
+      const remote = await loadRemoteDb();
+      if (remote) {
+        db = remote;
+        console.log(`Banco carregado do Upstash (${db.users.length} usuários).`);
+      } else {
+        // Primeiro uso: se houver banco local com dados, migra ele para o Upstash.
+        const local = loadLocalDb();
+        db = local || emptyDb();
+        console.log(local && local.users.length
+          ? `Upstash vazio: migrando banco local (${local.users.length} usuários) para o Upstash.`
+          : 'Upstash vazio: começando banco novo no Upstash.');
+      }
+      remoteReady = true;
+      save(); // garante a chave criada/migrada
+      return;
+    } catch (e) {
+      lastError = e;
+      console.error(`Tentativa ${attempt} de ler o Upstash falhou:`, e.message);
+      if (attempt < 4) await sleep(attempt * 1000);
+    }
+  }
+  // Degradado: sobe mesmo assim (site no ar), sem gravar por cima do remoto.
+  console.error('Upstash inacessível na subida. Modo degradado: o app funciona, mas NÃO grava no banco remoto até reler com sucesso, para não apagar as contas existentes.', lastError && lastError.message);
+  db = emptyDb();
+  remoteReady = false;
+  const recover = async () => {
+    try {
+      const remote = await loadRemoteDb();
+      db = mutatedWhileDegraded && remote ? mergeDb(remote, db) : (remote || db);
+      remoteReady = true;
+      mutatedWhileDegraded = false;
+      console.log(`Upstash relido com sucesso (${db.users.length} usuários). Persistência normalizada.`);
+      saveDirty = true;
+      flushRemoteSave();
+    } catch (e) {
+      console.error('Ainda sem conseguir ler o Upstash:', e.message);
+      setTimeout(recover, 30000).unref();
+    }
+  };
+  setTimeout(recover, 15000).unref();
 }
 const id = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
@@ -366,14 +533,16 @@ function cookie(token) {
   return `sessao=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure}`;
 }
 function savePhoto(dataUrl) {
+  // A foto fica guardada como data URL dentro do próprio banco: arquivo em
+  // uploads/ some junto com o disco temporário da hospedagem grátis. O
+  // cliente já reduz a imagem (máx. 800px, JPEG) antes de enviar; o teto
+  // abaixo mantém o banco enxuto. Foto por URL continua funcionando, e
+  // fotos antigas em /uploads/ continuam sendo servidas enquanto existirem.
   const m = String(dataUrl).match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/);
   if (!m) return null;
   const buf = Buffer.from(m[2], 'base64');
-  if (buf.length > 2 * 1024 * 1024) return null;
-  const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
-  const name = id() + '.' + ext;
-  fs.writeFileSync(path.join(UPLOADS, name), buf);
-  return '/uploads/' + name;
+  if (!buf.length || buf.length > 600 * 1024) return null;
+  return `data:image/${m[1]};base64,${buf.toString('base64')}`;
 }
 
 // ---------- Arquivos estáticos ----------
@@ -406,4 +575,8 @@ const server = http.createServer(async (req, res) => {
     if (!res.headersSent) send(res, 500, { erro: 'Algo deu errado. Tenta de novo.' });
   }
 });
-server.listen(PORT, () => console.log(`AvaliaDate rodando em http://localhost:${PORT}`));
+// Só aceita requisições depois de carregar o banco persistente, para ninguém
+// cair num banco vazio enquanto o Upstash ainda está sendo lido.
+initDb()
+  .catch(e => console.error('Erro inesperado ao iniciar o banco:', e))
+  .finally(() => server.listen(PORT, () => console.log(`AvaliaDate rodando em http://localhost:${PORT}`)));
